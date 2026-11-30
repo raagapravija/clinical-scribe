@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+venv/
+.DS_Store
+
+# Secrets: API keys live here. Never commit.
+.env
+
+# Local audit log of generated and signed notes (synthetic, but still not source code)
+records/
