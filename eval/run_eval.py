@@ -34,6 +34,8 @@ except ImportError:
     pass
 
 from llm import _faithfulness_offline, _faithfulness_with_model, _get_model, SECTIONS  # noqa: E402
+sys.path.insert(0, os.path.join(ROOT, "eval"))
+from metrics import summarize, print_report  # noqa: E402
 
 DATASET = os.path.join(ROOT, "eval", "golden_faithfulness.json")
 RESULTS = os.path.join(ROOT, "eval", "results")
@@ -110,9 +112,9 @@ def main():
     failures = [r for r in rows if r["check_failed"]]
     catch = (len(bad) - len(misses)) / len(bad)
 
+    m = summarize(tp=len(bad) - len(misses), fn=len(misses), fp=len(false_alarms), tn=len(good) - len(false_alarms))
     print("\n=== Results ===")
-    print(f"  Catch rate:       {len(bad) - len(misses)}/{len(bad)} planted errors flagged  ({pct(len(bad) - len(misses), len(bad))})")
-    print(f"  False alarm rate: {len(false_alarms)}/{len(good)} correct statements flagged ({pct(len(false_alarms), len(good))})")
+    print_report(m)
     print(f"  Checks that failed or were unreadable: {len(failures)} (these count as flagged, the safe side)")
     print(f"  Time: {elapsed:.1f}s for {len(rows)} statements")
 
@@ -150,7 +152,7 @@ def main():
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     out = os.path.join(RESULTS, f"{stamp}-{judge}.json")
     json.dump({"time": stamp, "checker": model_name, "dataset_version": data["version"],
-               "catch_rate": catch, "false_alarm_rate": len(false_alarms) / len(good),
+               "catch_rate": catch, "false_alarm_rate": len(false_alarms) / len(good), "metrics": m,
                "check_failures": len(failures), "seconds": round(elapsed, 1), "rows": rows},
               open(out, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
     print(f"\nSaved: {os.path.relpath(out, ROOT)}")

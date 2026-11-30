@@ -64,12 +64,18 @@ def _get_model(role):
     pipeline can report it instead of silently degrading: "no model configured" is expected,
     but a configured model that fails to load is a problem the operator must see.
 
-    Lookup order: the step's own setting (CLINICAL_SCRIBE_EXTRACT_MODEL or
-    CLINICAL_SCRIBE_JUDGE_MODEL), then the shared CLINICAL_SCRIBE_MODEL, then auto-detect.
+    Roles: "extract" (writes the note), "judge" (faithfulness check), "completeness",
+    "entities". Each check can use its own model, so their mistakes are less likely to line up.
+    Lookup order: the role's own setting (CLINICAL_SCRIBE_<ROLE>_MODEL), then for completeness
+    and entities the judge's setting, then the shared CLINICAL_SCRIBE_MODEL, then auto-detect.
     """
-    prefix = f"CLINICAL_SCRIBE_{role.upper()}"
-    model = os.environ.get(f"{prefix}_MODEL")
-    provider = os.environ.get(f"{prefix}_PROVIDER")
+    chain = {"completeness": ["COMPLETENESS", "JUDGE"], "entities": ["ENTITIES", "JUDGE"]}
+    model = provider = None
+    for name in chain.get(role, [role.upper()]):
+        model = os.environ.get(f"CLINICAL_SCRIBE_{name}_MODEL")
+        provider = os.environ.get(f"CLINICAL_SCRIBE_{name}_PROVIDER")
+        if model:
+            break
     if not model:  # no step-specific model: use the shared one (and its provider)
         model = os.environ.get("CLINICAL_SCRIBE_MODEL")
         provider = os.environ.get("CLINICAL_SCRIBE_PROVIDER")
@@ -504,7 +510,7 @@ def check_completeness(transcript, soap, events=None):
     Each item is {"category", "fact", "quote", "why"}: quote is where the transcript says it,
     why is "not in the note", "note quote not found in note", or "check failed (...)".
     """
-    model, reason = _get_model("judge")
+    model, reason = _get_model("completeness")
     if model is None:
         _note(events, f"completeness not checked ({reason}; needs a model)")
         return None

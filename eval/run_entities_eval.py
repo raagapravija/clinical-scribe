@@ -24,7 +24,7 @@ from memory import extract_entities  # noqa: E402
 
 
 def main():
-    model, reason = _get_model("judge")
+    model, reason = _get_model("entities")
     if model is None:
         sys.exit(f"Entity extraction needs a checking model: {reason}")
     notes = {c["transcript_id"]: c["complete_note"]

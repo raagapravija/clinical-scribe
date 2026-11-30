@@ -1,6 +1,6 @@
 {
-  "about": "Golden dataset for the completeness (omission) check. ALL DATA IS SYNTHETIC. Transcripts come from golden_faithfulness.json by id. For each visit there is a complete note (expected: nothing missing) and variants with critical facts removed (expected_missing). An expected item counts as caught when a reported missing fact's text or transcript quote contains any of its any_of phrases. Labels were written by the developer, not a clinician. v2: fixed a complete note that still mentioned the urine test in its assessment, and matched the stated certainty of 'looks like sciatica'.",
-  "version": 2,
+  "about": "Golden dataset for the completeness (omission) check. ALL DATA IS SYNTHETIC. Transcripts come from golden_faithfulness.json by id. For each visit there is a complete note (expected: nothing missing) and variants with critical facts removed (expected_missing). An expected item counts as caught when a reported missing fact's text or transcript quote contains any of its any_of phrases. Labels were written by the developer, not a clinician. v2: fixed a complete note that still mentioned the urine test in its assessment, and matched the stated certainty of 'looks like sciatica'. v3: the long visit's assessment now keeps the clinician's stated certainty ('I think' / 'sounds like'), after Claude Opus 5.5 flagged the overstated version.",
+  "version": 3,
   "cases": [
     {
       "transcript_id": "bp-refill",
@@ -226,8 +226,8 @@
           "Knee creaking without swelling or warmth."
         ],
         "A": [
-          "Acid reflux, likely worsened by daily ibuprofen.",
-          "Osteoarthritis of both knees."
+          "Probable acid reflux, likely worsened by daily ibuprofen.",
+          "Likely osteoarthritis of both knees."
         ],
         "P": [
           "Start omeprazole 20 mg once daily before breakfast for 8 weeks.",
@@ -255,8 +255,8 @@
               "Knee creaking without swelling or warmth."
             ],
             "A": [
-              "Acid reflux, likely worsened by daily ibuprofen.",
-              "Osteoarthritis of both knees."
+              "Probable acid reflux, likely worsened by daily ibuprofen.",
+              "Likely osteoarthritis of both knees."
             ],
             "P": [
               "Start omeprazole 20 mg once daily before breakfast for 8 weeks.",
@@ -298,8 +298,8 @@
               "Knee creaking without swelling or warmth."
             ],
             "A": [
-              "Acid reflux, likely worsened by daily ibuprofen.",
-              "Osteoarthritis of both knees."
+              "Probable acid reflux, likely worsened by daily ibuprofen.",
+              "Likely osteoarthritis of both knees."
             ],
             "P": [
               "Start omeprazole 20 mg once daily before breakfast for 8 weeks.",

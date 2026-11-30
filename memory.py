@@ -76,7 +76,7 @@ def extract_entities(soap, events=None, model=None):
     Every item must carry a quote found in the note; items without one are dropped and counted.
     """
     if model is None:
-        model, reason = _get_model("judge")
+        model, reason = _get_model("entities")
         if model is None:
             _note(events, f"entities not extracted ({reason}; needs a model)")
             return None

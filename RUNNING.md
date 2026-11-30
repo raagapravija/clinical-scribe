@@ -342,3 +342,61 @@ clinician had said "I think", so this is a judgement call), no extra medications
 
 **Moving to Supabase later:** `schema.sql` has the same tables for Postgres, with a note on
 row-level security so the change history cannot be edited. Only `store.py` needs to change.
+
+## 10. A different model for each check, and how the evals are scored
+
+### Models
+
+Each step has its own setting in `.env`, so the checks' mistakes are less likely to line up:
+
+| Step | Setting | Model | Why |
+|---|---|---|---|
+| Write the note | `CLINICAL_SCRIBE_EXTRACT_MODEL` | Gemini Flash-Lite | Fast, free |
+| Faithfulness check | `CLINICAL_SCRIBE_JUDGE_MODEL` | Claude Sonnet 5.5 | Different company from the writer |
+| Completeness check | `CLINICAL_SCRIBE_COMPLETENESS_MODEL` | Claude Opus 5.5 | Different model from the faithfulness check, and from the writer's company |
+| Entity extraction (record check) | `CLINICAL_SCRIBE_ENTITIES_MODEL` | Gemini Flash-Lite | Different company from both checkers |
+
+If a check's own setting is empty, it uses the judge's model. Sonnet and Opus are both Claude
+models, so their mistakes are less linked than using one model twice, but not fully
+independent; a third provider would decorrelate further. Gemini Pro and Flash were not usable on
+the free tier when tested (quota exhausted, overloaded).
+
+### How the evals are scored
+
+"Positive" means the statement is wrong (unsupported or missing):
+
+| Measure | Formula | Question it answers |
+|---|---|---|
+| Recall (catch rate) | TP / (TP + FN) | Of the real errors, how many were caught? Misses (FN) are the dangerous ones |
+| Precision | TP / (TP + FP) | Of the flags raised, how many were real errors? How much to trust a red flag |
+| False alarm rate | FP / (FP + TN) | Of the correct statements, how many were wrongly flagged? |
+| F1 | 2PR / (P + R) | One number balancing precision and recall |
+
+Every eval now prints the confusion matrix and a 95% range (Wilson interval) for each rate,
+because with only 70 or 16 examples, "100%" really means "somewhere between about 81-95% and
+100%".
+
+### Results (30 Nov 2026)
+
+| Check | Model | Recall | Precision | False alarm rate |
+|---|---|---|---|---|
+| Faithfulness v3 (176 statements) | Claude Sonnet 5.5 | 70/70, 100% (95% range 95-100%) | 100% (95-100%) | 0/106, 0% (0-3%) |
+| Faithfulness v3 | Offline backup (word matching) | 63/70, 90% (81-95%) | 45% (37-53%) | 77/106, 73% (63-80%) |
+| Completeness v3 (8 visits, 16 removals) | Claude Opus 5.5 | 16/16, 100% (81-100%) | 94% (the one extra is a fair catch) | 0 on complete notes |
+| Entities v2 (8 notes) | Gemini Flash-Lite | meds 12/12, actions 12/12, allergies 2/2, conditions 8/8, certainty 8/8 | no extra meds | |
+
+**What the 73% means:** the offline backup only checks whether a statement's words appear in the
+transcript. Correct paraphrases ("SOB", "lateral", "acetaminophen" for "Tylenol") use different
+words, so 77 of 106 correct statements get flagged, and fewer than half of its flags are real
+errors (precision 45%). It still catches 90% of errors, so it is a safe but noisy backup: it
+only runs when the checking model is unreachable, and the screen says so.
+
+**What switching completeness to Opus found:** Opus flagged that the long visit's "complete"
+note stated "osteoarthritis" and "acid reflux" as certain, while the clinician said "sounds like"
+and "I think". By the project's own rule (stated certainty must be kept), Opus was right; the
+dataset was corrected (completeness v3, entities v2). Sonnet had accepted them.
+
+**Open question for a clinician:** the faithfulness dataset still labels "Osteoarthritis of both
+knees" as correct for "sounds like wear and tear arthritis". Whether mild hedges ("sounds like",
+"I think") must be carried into the note is a clinical judgement; the labels were not changed
+without that review.

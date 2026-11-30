@@ -1,6 +1,6 @@
 {
   "about": "Expected structured items for the 8 complete notes in golden_completeness.json (working-memory extraction eval). ALL DATA IS SYNTHETIC. Labels by the developer.",
-  "version": 1,
+  "version": 2,
   "expected": {
     "bp-refill": {
       "meds": {
@@ -77,11 +77,11 @@
       "conditions": [
         [
           "reflux",
-          "confirmed"
+          "possible"
         ],
         [
           "osteoarthritis",
-          "confirmed"
+          "possible"
         ]
       ]
     },
