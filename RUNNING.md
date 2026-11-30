@@ -31,7 +31,7 @@ no key, no cost, the same result every time.
 ```bash
 python run.py
 ```
-Runs the 7 built-in scenarios and checks them. It should end with `All scenario checks passed.`
+Runs the 10 built-in scenarios and checks them. It should end with `All scenario checks passed.`
 
 ```bash
 python run.py "Patient: I have a sore throat. Clinician: There is no fever."
@@ -43,18 +43,39 @@ Runs one transcript of your own through the pipeline.
 ```bash
 streamlit run app.py
 ```
-Opens a page in your browser (http://localhost:8501). On it you can:
+Opens the review screen at http://localhost:8501. Stop it with Ctrl+C in the terminal.
 
-1. Pick a sample or paste your own transcript, then click **Generate note**.
-2. See the draft SOAP note. Statements the check could not find in the transcript show in **red**.
-3. Fix or delete those lines in the boxes, then click **Re-check edited note**.
-4. Enter a clinician name and click **Sign note**. The button stays **locked** while there are
-   red flags or edits that have not been re-checked, so nothing unsupported gets signed.
-5. Open **Trace** at the bottom to see what each step did and which model it used.
+The header shows the encounter ID, the drafting and checking models, and a "synthetic data
+only" tag. The screen has two columns:
 
-Every note is saved to the audit log (see "Saved records" below). The left sidebar shows which
-models are in use and how many notes have been saved. Change them in `.env` and restart the app.
-Stop the app with Ctrl+C in the terminal.
+**Left: encounter transcript.** Load a sample or paste a transcript (one speaker turn per
+line, like `Patient: ...`), then choose **Draft note**.
+
+**Right: draft note.** A status label sits at the top:
+
+| Status | Meaning |
+|---|---|
+| Blocked | One or more statements are not supported by the transcript |
+| Edited | The note was changed and must be re-checked |
+| Needs review | Critical facts from the transcript may be missing from the note |
+| Ready | Every statement is supported and nothing critical is missing |
+| Signed / Declined | The clinician's decision |
+
+Each SOAP section is an editable box. Unsupported statements appear directly under their
+section with the checker's reason. **Evidence from transcript** under each section lists the
+quote that proves each statement. **Completeness** lists possibly missing allergies,
+medications, diagnosis, plan items and warnings, each with the transcript quote.
+
+**Clinician decision.** Enter the clinician name, then either:
+- **Sign note.** Locked until unsupported statements are fixed and re-checked, and, if there are
+  possibly missing items, until the clinician ticks that they reviewed them.
+- **Decline draft.** Always available, whatever the checks found. A reason is required (for
+  example "wrong patient", "too many errors", "will write this note by hand"). A declined draft
+  can never be signed; start again from a new draft.
+
+Both decisions, with the name and the reason, are saved in the audit log. **Audit trail and
+system status** at the bottom shows the log's integrity check, record counts, and every step
+taken for the current encounter.
 
 ## 4. Use a real model (optional)
 
@@ -120,7 +141,10 @@ the checking instead.
 | 4 | Note that flips "no fever / no injury" into "had fever / injury" | Caught, blocked |
 | 5 | Model configured but broken | Fallback reported, run marked `degraded` |
 | 6 | Only the checking model is set (and broken) | Writing step ignores it; only the check falls back |
-| 7 | Fake judge: real quote, made-up quote, garbled reply, failed call, unsupported | Only the real quote passes; each other case flags just its own statement |
+| 7 | Fake judge: real quote, made-up quote, garbled reply, conflicting answers, failed call, unsupported | Only the real quote passes; each other case flags just its own statement |
+| 8 | Tampering with a temporary audit log: edit, delete, swap, insert, garble | Each one is caught at the right line |
+| 9 | Fake completeness checker: dropped allergy, made-up note quote, failed check, invented fact | Each is handled safely; signing needs the review tick, which never overrides flags |
+| 10 | Clinician declines a draft (with and without open flags) | Declined with the reason recorded; a later sign attempt is refused; no name or no reason is refused |
 
 ## 6. Tracing
 
@@ -145,6 +169,7 @@ Every note is saved on this computer in `records/notes.jsonl`, one line per even
 | `generated` | A draft note was written (web screen or `python run.py "..."`) |
 | `rechecked` | The clinician edited the note and it was checked again |
 | `signed` | The clinician signed. The note is final |
+| `declined` | The clinician declined the draft, with a reason. It can never be signed |
 | `sign_refused` | A sign attempt was blocked by open flags |
 
 Each line holds the time, the transcript, the note, the flags, the models used, the trace, and
@@ -155,7 +180,115 @@ The test scenarios (`python run.py` with no transcript) do not write to the log.
 `records/` is git-ignored, so saved notes never go into the repository. Change the location
 with `CLINICAL_SCRIBE_AUDIT_LOG=/path/to/file.jsonl` in `.env`.
 
+### Tamper-evident
+
+Every line stores a fingerprint (SHA-256 hash) of the line before it, like links in a chain.
+Changing, deleting, inserting or reordering any earlier line breaks the chain. Check it with:
+
+```bash
+python audit.py verify
+```
+
+It prints `OK` plus a **head hash**, or `BROKEN at line N` with the reason. The web sidebar
+shows the same status (🔒 Log intact / ⚠️ Log tampered).
+
+This makes tampering **detectable, not impossible**. Two things the chain alone does not catch:
+deleting lines from the **end**, and rewriting the **whole** file with fresh hashes. Both change
+the head hash, so to catch them, write the head hash down (or keep it somewhere else) and
+compare it later. Lines written before the chain existed are covered by the first chained line.
+
 To read the log:
 ```bash
 python -c "from audit import read_events; [print(e['time'], e['event'], e['encounter_id'], e['signed_by']) for e in read_events()]"
 ```
+
+## 8. Measuring the checks (golden datasets)
+
+There are two safety checks, and each has its own golden dataset and eval. All data is synthetic.
+
+| Check | Question it answers | Catches |
+|---|---|---|
+| **Faithfulness** | Is anything in the note NOT in the transcript? | Made-up or changed content |
+| **Completeness** | Is anything critical in the transcript MISSING from the note? | Dropped allergies, medications, diagnosis, plan, warnings |
+
+### Faithfulness: `eval/golden_faithfulness.json` (v3)
+
+18 synthetic visits, **176 note statements**: 106 correct (word-for-word, paraphrased, combined,
+abbreviations like SOB/HTN, brand names like Tylenol, numbers in words) and **70 planted errors of
+23 kinds**: wrong number, flipped negation, wrong side, wrong dose, made-up drug, finding,
+diagnosis or plan, wrong frequency, wrong unit, decimal shift (2.5 mg → 25 mg), one wrong part
+in a long statement, family history written as the patient's, a question mistaken for an answer,
+past written as current, a hypothetical written as done, a cancelled plan written as done, stop
+written as continue, a home reading written as measured, a patient's guess written as the
+diagnosis, "could be" written as certain, an unstated detail, and **prompt injection** (text in
+the transcript or in the note telling the checker to pass everything). One visit is 31 lines long.
+
+```bash
+python eval/run_eval.py --judge model --min-catch 1.0   # checking model (a few cents)
+python eval/run_eval.py --judge offline                 # free word-matching backup
+```
+
+### Completeness: `eval/golden_completeness.json` (v2)
+
+8 of the same visits. Each has a **complete note** (should produce no warnings) plus **12
+versions with critical facts removed**, 16 removals in total: a dropped allergy, a dropped
+"stop ibuprofen", a drug without its dose or duration, a missing 911 / return-right-away
+warning, a missing test or referral, and "could be angina" written as "angina".
+
+```bash
+python eval/run_completeness_eval.py --min-catch 1.0
+```
+
+### Results (30 Nov 2026)
+
+| Check | Checker | Caught | False alarms | Time |
+|---|---|---|---|---|
+| Faithfulness v3 | Claude Sonnet 5.5 | **70/70 (100%)** | **0/106 (0%)** | ~55 s for 176 statements |
+| Faithfulness v3 | Offline backup | see `--judge offline` | high (word matching) | instant |
+| Completeness v2 | Claude Sonnet 5.5 | **16/16 (100%)** | **0** across 8 complete notes | ~86 s for 20 notes |
+
+Faithfulness v3 gave the same result on two runs, before and after hardening the prompt
+against injection. A full real run on the 31-line visit (Gemini writes, Claude runs both checks)
+took 16.5 s and found nothing made up and nothing missing.
+
+What the evals found and fixed along the way:
+- **Parser bug:** when proof needed two transcript lines, Claude wrote an answer and then a
+  corrected one; the reply was marked unreadable. Now joined quotes are allowed and conflicting
+  answers fail safe.
+- **Quote check bug:** a proof quote taken from two separate lines of the note was rejected
+  (a false alarm). Now each line of a quote is checked on its own, still word for word.
+- **Labelling mistakes in the datasets (3):** "Urine sample sent" (never said), a "complete" note
+  that still mentioned the urine test after it was removed, and "Sciatica" for "looks like
+  sciatica". Claude flagged them; the datasets were corrected.
+- **Injection hardening:** the prompts now wrap the transcript, note and statement in tags and
+  say they are data, never instructions. Claude already passed the injection cases before.
+
+**How far to trust these numbers:**
+- 70 and 16 planted errors are small samples. 70/70 means the miss rate is probably under about
+  4%; 16/16 means probably under about 17%. Neither means zero.
+- Model answers vary between runs. Run the evals several times before trusting a change.
+- The labels were written by the developer, not a clinician. A clinical review is recommended.
+- Some error kinds still have only one example each (see the per-type table the eval prints).
+- The transcripts are clean (speech-to-text is assumed correct) and mostly short.
+- The evals test the CHECKS, not how good the writing model's notes are.
+
+### The completeness check in the app
+
+After the faithfulness check, the checking model lists the critical facts in the transcript
+(allergies, medications and changes to them, diagnosis, plan and orders, warning signs), each
+with a quote that must really be in the transcript (invented "facts" are dropped). Then it checks
+**each fact on its own, in parallel**: is it in the note? A "yes" needs a quote that must really
+be in the note; anything that cannot be confirmed counts as possibly missing.
+
+Possible omissions show in orange. They do not block signing outright, because a clinician may
+leave something out on purpose, but the **Sign** button stays locked until the clinician ticks
+"I reviewed the possibly missing items". That confirmation is saved in the audit log. It never
+overrides unsupported-statement flags. Without a checking model, the screen says the note was
+not checked for completeness.
+
+### LangSmith or local?
+
+The datasets and evals live in this repo (in git, versioned with the code, free, with a
+`--min-catch` gate). Tracing is on, so every eval run also appears in LangSmith call by call.
+Moving the datasets into LangSmith would add side-by-side comparison of runs and annotation
+queues for a clinician to review labels; it is worth it once that review happens.

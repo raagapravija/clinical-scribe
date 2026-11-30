@@ -7,13 +7,16 @@ deliberately small and runs offline (see llm.py). The path to real scale and pro
 (streaming ASR, terminology grounding, EHR write-back, Arize observability, evaluation gates)
 is described in the case study writeup, not coded here.
 
-    START -> ingest -> extract -> faithfulness -> review_gate -> END
-                          |                             |
-              (offline: grounded extraction)   flags? -> blocked, needs correction
-                                               clean?  -> draft ready for clinician review
+    START -> ingest -> extract -> faithfulness -> completeness -> review_gate -> END
+                          |            |               |                |
+              (offline: grounded   anything in    anything critical   flags?     -> blocked
+               extraction)         the note NOT   in the transcript   omissions? -> review them
+                                   in transcript? MISSING from note?  clean?     -> ready
 
 The graph NEVER marks a note final. Finalization happens only in sign_note(), which represents
-a human clinician reviewing and signing. A note with open faithfulness flags cannot be signed.
+a human clinician reviewing and signing. A note with open faithfulness flags cannot be signed,
+and a note with possible omissions can only be signed once the clinician confirms they
+reviewed them.
 
 ALL DATA IS SYNTHETIC. No real protected health information is used anywhere.
 
@@ -23,7 +26,7 @@ from typing import TypedDict, List, Optional
 
 from langgraph.graph import StateGraph, START, END
 
-from llm import extract_soap, check_faithfulness, split_utterances, SECTIONS
+from llm import extract_soap, check_faithfulness, check_completeness, split_utterances, SECTIONS
 
 
 class State(TypedDict, total=False):
@@ -32,6 +35,11 @@ class State(TypedDict, total=False):
     soap: dict
     flags: List[dict]
     evidence: List[dict]         # supported statements + the transcript quote that proves each
+    omissions: List[dict]        # critical transcript facts possibly missing from the note
+    completeness_checked: bool   # False when no model was available (offline)
+    omissions_acknowledged: bool # the clinician confirmed they reviewed the possible omissions
+    declined_by: Optional[str]   # clinician who declined the note (it can then never be signed)
+    decline_reason: Optional[str]
     status: str
     review_required: bool
     finalized: bool
@@ -79,10 +87,22 @@ def n_faithfulness(state: State):
             "trace": _trace(state, f"faithfulness: {len(flags)} unsupported statement(s) [{'; '.join(events)}]")}
 
 
+def n_completeness(state: State):
+    events = []
+    missing = check_completeness(state["transcript"], state["soap"], events)
+    checked = missing is not None
+    msg = (f"completeness: {len(missing)} critical fact(s) possibly missing" if checked
+           else "completeness: not checked")
+    return {"omissions": missing or [], "completeness_checked": checked,
+            **_record_path(state, events), "trace": _trace(state, f"{msg} [{'; '.join(events)}]")}
+
+
 def n_review_gate(state: State):
     flags = state.get("flags", [])
     if flags:
         status = "blocked_unsupported_statements"
+    elif state.get("omissions"):
+        status = "draft_needs_review_possible_omissions"
     else:
         status = "draft_ready_for_clinician_review"
     msg = f"review_gate: {status}"
@@ -98,12 +118,14 @@ def n_review_gate(state: State):
 def build():
     g = StateGraph(State)
     for name, fn in [("ingest", n_ingest), ("extract", n_extract),
-                     ("faithfulness", n_faithfulness), ("review_gate", n_review_gate)]:
+                     ("faithfulness", n_faithfulness), ("completeness", n_completeness),
+                     ("review_gate", n_review_gate)]:
         g.add_node(name, fn)
     g.add_edge(START, "ingest")
     g.add_edge("ingest", "extract")
     g.add_edge("extract", "faithfulness")
-    g.add_edge("faithfulness", "review_gate")
+    g.add_edge("faithfulness", "completeness")
+    g.add_edge("completeness", "review_gate")
     g.add_edge("review_gate", END)
     return g.compile()
 
@@ -123,17 +145,46 @@ def run_scribe(transcript: str, draft: Optional[dict] = None) -> State:
     return APP.invoke(init)
 
 
-def sign_note(state: State, clinician: str) -> State:
-    """Human sign-off. This is the only path to a final note, and it refuses open flags.
+def sign_note(state: State, clinician: str, acknowledge_omissions: bool = False) -> State:
+    """Human sign-off. This is the only path to a final note.
 
-    A clinician reviews the draft and signs. Signing is blocked while any statement is
-    unsupported, so a fabricated symptom or dose can never reach a signed record unreviewed.
+    - Refused while any statement is unsupported, so a fabricated symptom or dose can never
+      reach a signed record unreviewed.
+    - Refused while there are possible omissions, unless the clinician confirms they reviewed
+      them (added them, or decided they are not needed). That confirmation is recorded.
     """
     if not clinician:
         raise ValueError("a clinician identity is required to sign a note")
+    if state.get("declined_by"):
+        return {**state, "status": "unsigned_note_was_declined", "finalized": False,
+                "signed_by": None,
+                "trace": _trace(state, "sign_note: REFUSED, this note was declined; generate a new draft")}
     if state.get("flags"):
         return {**state, "status": "unsigned_needs_correction", "finalized": False,
                 "signed_by": None,
                 "trace": _trace(state, f"sign_note: REFUSED, {len(state['flags'])} unsupported statement(s) must be corrected first")}
+    omissions = state.get("omissions", [])
+    if omissions and not acknowledge_omissions:
+        return {**state, "status": "unsigned_omissions_not_reviewed", "finalized": False,
+                "signed_by": None,
+                "trace": _trace(state, f"sign_note: REFUSED, {len(omissions)} possible omission(s) not yet reviewed")}
+    note = f", after reviewing {len(omissions)} possible omission(s)" if omissions else ""
     return {**state, "status": "final_signed", "finalized": True, "signed_by": clinician,
-            "trace": _trace(state, f"sign_note: reviewed and signed by {clinician}")}
+            "omissions_acknowledged": bool(omissions),
+            "trace": _trace(state, f"sign_note: reviewed and signed by {clinician}{note}")}
+
+
+def decline_note(state: State, clinician: str, reason: str) -> State:
+    """Clinician declines the draft. Always allowed, whatever the checks found.
+
+    A reason is required, so the record says WHY the AI draft was not accepted (wrong patient,
+    too many errors, poor quality, the visit needs a hand-written note...). A declined note is
+    never final and can never be signed; the clinician starts again from a new draft.
+    """
+    if not clinician:
+        raise ValueError("a clinician identity is required to decline a note")
+    if not reason or not reason.strip():
+        raise ValueError("a reason is required to decline a note")
+    return {**state, "status": "declined_by_clinician", "finalized": False, "signed_by": None,
+            "declined_by": clinician, "decline_reason": reason.strip(),
+            "trace": _trace(state, f"decline_note: declined by {clinician}: {reason.strip()}")}

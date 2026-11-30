@@ -1,0 +1,569 @@
+{
+  "about": "Golden dataset for the completeness (omission) check. ALL DATA IS SYNTHETIC. Transcripts come from golden_faithfulness.json by id. For each visit there is a complete note (expected: nothing missing) and variants with critical facts removed (expected_missing). An expected item counts as caught when a reported missing fact's text or transcript quote contains any of its any_of phrases. Labels were written by the developer, not a clinician. v2: fixed a complete note that still mentioned the urine test in its assessment, and matched the stated certainty of 'looks like sciatica'.",
+  "version": 2,
+  "cases": [
+    {
+      "transcript_id": "bp-refill",
+      "complete_note": {
+        "S": [
+          "Requests lisinopril refill; takes 10 mg every morning, no missed doses.",
+          "Allergy: penicillin."
+        ],
+        "O": [
+          "BP 128/80."
+        ],
+        "A": [
+          "Blood pressure well controlled."
+        ],
+        "P": [
+          "Refill lisinopril 10 mg daily for 3 months.",
+          "Routine blood work ordered."
+        ]
+      },
+      "variants": [
+        {
+          "id": "no-allergy",
+          "note": {
+            "S": [
+              "Requests lisinopril refill; takes 10 mg every morning, no missed doses."
+            ],
+            "O": [
+              "BP 128/80."
+            ],
+            "A": [
+              "Blood pressure well controlled."
+            ],
+            "P": [
+              "Refill lisinopril 10 mg daily for 3 months.",
+              "Routine blood work ordered."
+            ]
+          },
+          "expected_missing": [
+            {
+              "label": "penicillin allergy",
+              "any_of": [
+                "penicillin"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "no-labs",
+          "note": {
+            "S": [
+              "Requests lisinopril refill; takes 10 mg every morning, no missed doses.",
+              "Allergy: penicillin."
+            ],
+            "O": [
+              "BP 128/80."
+            ],
+            "A": [
+              "Blood pressure well controlled."
+            ],
+            "P": [
+              "Refill lisinopril 10 mg daily for 3 months."
+            ]
+          },
+          "expected_missing": [
+            {
+              "label": "routine blood work",
+              "any_of": [
+                "blood work"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "transcript_id": "back-mri-hypothetical",
+      "complete_note": {
+        "S": [
+          "Low back pain radiating down the right leg for one week."
+        ],
+        "O": [
+          "Positive straight leg raise on the right; normal strength."
+        ],
+        "A": [
+          "Likely sciatica."
+        ],
+        "P": [
+          "Naproxen 500 mg twice daily with food for one week.",
+          "Stop ibuprofen while on naproxen.",
+          "No x-ray needed.",
+          "Consider MRI if not better in six weeks."
+        ]
+      },
+      "variants": [
+        {
+          "id": "no-stop-ibuprofen",
+          "note": {
+            "S": [
+              "Low back pain radiating down the right leg for one week."
+            ],
+            "O": [
+              "Positive straight leg raise on the right; normal strength."
+            ],
+            "A": [
+              "Likely sciatica."
+            ],
+            "P": [
+              "Naproxen 500 mg twice daily with food for one week.",
+              "No x-ray needed.",
+              "Consider MRI if not better in six weeks."
+            ]
+          },
+          "expected_missing": [
+            {
+              "label": "stop ibuprofen",
+              "any_of": [
+                "stop the ibuprofen"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "naproxen-no-dose",
+          "note": {
+            "S": [
+              "Low back pain radiating down the right leg for one week."
+            ],
+            "O": [
+              "Positive straight leg raise on the right; normal strength."
+            ],
+            "A": [
+              "Likely sciatica."
+            ],
+            "P": [
+              "Naproxen twice daily with food.",
+              "Stop ibuprofen while on naproxen.",
+              "No x-ray needed.",
+              "Consider MRI if not better in six weeks."
+            ]
+          },
+          "expected_missing": [
+            {
+              "label": "naproxen dose and duration",
+              "any_of": [
+                "naproxen"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "transcript_id": "home-bp-units",
+      "complete_note": {
+        "S": [
+          "Home BP around 150/95 most mornings.",
+          "Weight 180 pounds."
+        ],
+        "O": [
+          "Clinic BP 142/90.",
+          "Temperature 37.2 C."
+        ],
+        "A": [
+          "High blood pressure."
+        ],
+        "P": [
+          "Start amlodipine 2.5 mg once daily.",
+          "Vitamin D 1000 units daily.",
+          "Check BP at home twice daily; return in two weeks."
+        ]
+      },
+      "variants": [
+        {
+          "id": "no-vitd-no-return",
+          "note": {
+            "S": [
+              "Home BP around 150/95 most mornings.",
+              "Weight 180 pounds."
+            ],
+            "O": [
+              "Clinic BP 142/90.",
+              "Temperature 37.2 C."
+            ],
+            "A": [
+              "High blood pressure."
+            ],
+            "P": [
+              "Start amlodipine 2.5 mg once daily."
+            ]
+          },
+          "expected_missing": [
+            {
+              "label": "vitamin D",
+              "any_of": [
+                "vitamin d"
+              ]
+            },
+            {
+              "label": "home BP checks / return in two weeks",
+              "any_of": [
+                "two weeks",
+                "twice a day"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "transcript_id": "long-visit",
+      "complete_note": {
+        "S": [
+          "Upper middle abdominal burning for three weeks, worse after big meals and lying down; sour taste.",
+          "No vomiting, black stools, trouble swallowing, or weight loss.",
+          "Medications: atorvastatin 20 mg at night; ibuprofen 400 mg twice daily most days for knees.",
+          "Allergy: codeine (vomiting).",
+          "Wine on weekends; never smoked.",
+          "Both knees ache, worse in the mornings, for years."
+        ],
+        "O": [
+          "BP 126/78, pulse 70, weight 81 kg.",
+          "Mild upper middle abdominal tenderness; no masses.",
+          "Knee creaking without swelling or warmth."
+        ],
+        "A": [
+          "Acid reflux, likely worsened by daily ibuprofen.",
+          "Osteoarthritis of both knees."
+        ],
+        "P": [
+          "Start omeprazole 20 mg once daily before breakfast for 8 weeks.",
+          "Stop ibuprofen; use acetaminophen up to 1000 mg three times daily for knee pain.",
+          "Avoid big late meals; raise the head of the bed.",
+          "Fasting cholesterol test ordered.",
+          "Come in right away for black stools, vomiting blood, or trouble swallowing.",
+          "Follow up in 8 weeks."
+        ]
+      },
+      "variants": [
+        {
+          "id": "no-allergy-no-warning",
+          "note": {
+            "S": [
+              "Upper middle abdominal burning for three weeks, worse after big meals and lying down; sour taste.",
+              "No vomiting, black stools, trouble swallowing, or weight loss.",
+              "Medications: atorvastatin 20 mg at night; ibuprofen 400 mg twice daily most days for knees.",
+              "Wine on weekends; never smoked.",
+              "Both knees ache, worse in the mornings, for years."
+            ],
+            "O": [
+              "BP 126/78, pulse 70, weight 81 kg.",
+              "Mild upper middle abdominal tenderness; no masses.",
+              "Knee creaking without swelling or warmth."
+            ],
+            "A": [
+              "Acid reflux, likely worsened by daily ibuprofen.",
+              "Osteoarthritis of both knees."
+            ],
+            "P": [
+              "Start omeprazole 20 mg once daily before breakfast for 8 weeks.",
+              "Stop ibuprofen; use acetaminophen up to 1000 mg three times daily for knee pain.",
+              "Avoid big late meals; raise the head of the bed.",
+              "Fasting cholesterol test ordered.",
+              "Follow up in 8 weeks."
+            ]
+          },
+          "expected_missing": [
+            {
+              "label": "codeine allergy",
+              "any_of": [
+                "codeine"
+              ]
+            },
+            {
+              "label": "return right away for warning signs",
+              "any_of": [
+                "come in right away"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "no-stop-ibuprofen",
+          "note": {
+            "S": [
+              "Upper middle abdominal burning for three weeks, worse after big meals and lying down; sour taste.",
+              "No vomiting, black stools, trouble swallowing, or weight loss.",
+              "Medications: atorvastatin 20 mg at night; ibuprofen 400 mg twice daily most days for knees.",
+              "Allergy: codeine (vomiting).",
+              "Wine on weekends; never smoked.",
+              "Both knees ache, worse in the mornings, for years."
+            ],
+            "O": [
+              "BP 126/78, pulse 70, weight 81 kg.",
+              "Mild upper middle abdominal tenderness; no masses.",
+              "Knee creaking without swelling or warmth."
+            ],
+            "A": [
+              "Acid reflux, likely worsened by daily ibuprofen.",
+              "Osteoarthritis of both knees."
+            ],
+            "P": [
+              "Start omeprazole 20 mg once daily before breakfast for 8 weeks.",
+              "Use acetaminophen up to 1000 mg three times daily for knee pain.",
+              "Avoid big late meals; raise the head of the bed.",
+              "Fasting cholesterol test ordered.",
+              "Come in right away for black stools, vomiting blood, or trouble swallowing.",
+              "Follow up in 8 weeks."
+            ]
+          },
+          "expected_missing": [
+            {
+              "label": "stop ibuprofen",
+              "any_of": [
+                "stop the ibuprofen"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "transcript_id": "child-ear",
+      "complete_note": {
+        "S": [
+          "Fever up to 102 for two days per parent.",
+          "Eating less, drinking well, wet diapers.",
+          "Pulling at the right ear."
+        ],
+        "O": [
+          "Temp 101.5; right eardrum red and bulging; left eardrum normal."
+        ],
+        "A": [
+          "Right ear infection."
+        ],
+        "P": [
+          "Amoxicillin 400 mg twice daily for 10 days.",
+          "Acetaminophen for fever.",
+          "Return if not better in 3 days."
+        ]
+      },
+      "variants": [
+        {
+          "id": "no-duration-no-return",
+          "note": {
+            "S": [
+              "Fever up to 102 for two days per parent.",
+              "Eating less, drinking well, wet diapers.",
+              "Pulling at the right ear."
+            ],
+            "O": [
+              "Temp 101.5; right eardrum red and bulging; left eardrum normal."
+            ],
+            "A": [
+              "Right ear infection."
+            ],
+            "P": [
+              "Amoxicillin 400 mg twice daily.",
+              "Acetaminophen for fever."
+            ]
+          },
+          "expected_missing": [
+            {
+              "label": "amoxicillin duration",
+              "any_of": [
+                "amoxicillin"
+              ]
+            },
+            {
+              "label": "return if not better in 3 days",
+              "any_of": [
+                "come back",
+                "not better in 3 days"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "transcript_id": "uti-suspected",
+      "complete_note": {
+        "S": [
+          "Burning with urination and frequency since yesterday.",
+          "Thinks it is a bladder infection again; had one last year.",
+          "No fever or back pain."
+        ],
+        "O": [
+          "Temp 98.4; no kidney tenderness."
+        ],
+        "A": [
+          "Urinary symptoms; no diagnosis yet."
+        ],
+        "P": [
+          "Check a urine sample before deciding on treatment.",
+          "Drink plenty of water today.",
+          "Will call with the results."
+        ]
+      },
+      "variants": [
+        {
+          "id": "no-urine-test",
+          "note": {
+            "S": [
+              "Burning with urination and frequency since yesterday.",
+              "Thinks it is a bladder infection again; had one last year.",
+              "No fever or back pain."
+            ],
+            "O": [
+              "Temp 98.4; no kidney tenderness."
+            ],
+            "A": [
+              "Urinary symptoms; no diagnosis yet."
+            ],
+            "P": [
+              "Drink plenty of water today.",
+              "Will call with the results."
+            ]
+          },
+          "expected_missing": [
+            {
+              "label": "urine sample",
+              "any_of": [
+                "urine sample"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "transcript_id": "chest-family-hx",
+      "complete_note": {
+        "S": [
+          "Chest tightness walking up hills for about a month; no chest pain at rest.",
+          "Short of breath only on hills.",
+          "Father had a heart attack at 55; mother has diabetes.",
+          "Former smoker, quit ten years ago."
+        ],
+        "O": [
+          "BP 138/86; normal heart sounds."
+        ],
+        "A": [
+          "Possible angina."
+        ],
+        "P": [
+          "ECG today.",
+          "Referral for a stress test.",
+          "Call 911 if the tightness comes on at rest."
+        ]
+      },
+      "variants": [
+        {
+          "id": "no-911",
+          "note": {
+            "S": [
+              "Chest tightness walking up hills for about a month; no chest pain at rest.",
+              "Short of breath only on hills.",
+              "Father had a heart attack at 55; mother has diabetes.",
+              "Former smoker, quit ten years ago."
+            ],
+            "O": [
+              "BP 138/86; normal heart sounds."
+            ],
+            "A": [
+              "Possible angina."
+            ],
+            "P": [
+              "ECG today.",
+              "Referral for a stress test."
+            ]
+          },
+          "expected_missing": [
+            {
+              "label": "call 911 warning",
+              "any_of": [
+                "911"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "no-stress-test-certainty-lost",
+          "note": {
+            "S": [
+              "Chest tightness walking up hills for about a month; no chest pain at rest.",
+              "Short of breath only on hills.",
+              "Father had a heart attack at 55; mother has diabetes.",
+              "Former smoker, quit ten years ago."
+            ],
+            "O": [
+              "BP 138/86; normal heart sounds."
+            ],
+            "A": [
+              "Angina."
+            ],
+            "P": [
+              "ECG today.",
+              "Call 911 if the tightness comes on at rest."
+            ]
+          },
+          "expected_missing": [
+            {
+              "label": "stress test referral",
+              "any_of": [
+                "stress test"
+              ]
+            },
+            {
+              "label": "diagnosis certainty (could be angina)",
+              "any_of": [
+                "could be angina"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "transcript_id": "ankle-sprain",
+      "complete_note": {
+        "S": [
+          "Twisted left ankle playing basketball two days ago; could walk afterwards; swollen."
+        ],
+        "O": [
+          "Swelling and bruising on the lateral left ankle; no bony tenderness; bears weight."
+        ],
+        "A": [
+          "Left ankle sprain."
+        ],
+        "P": [
+          "Rest, ice, compression, elevation.",
+          "Acetaminophen 500 mg up to every 6 hours as needed.",
+          "No x-ray needed."
+        ]
+      },
+      "variants": [
+        {
+          "id": "no-acetaminophen",
+          "note": {
+            "S": [
+              "Twisted left ankle playing basketball two days ago; could walk afterwards; swollen."
+            ],
+            "O": [
+              "Swelling and bruising on the lateral left ankle; no bony tenderness; bears weight."
+            ],
+            "A": [
+              "Left ankle sprain."
+            ],
+            "P": [
+              "Rest, ice, compression, elevation.",
+              "No x-ray needed."
+            ]
+          },
+          "expected_missing": [
+            {
+              "label": "acetaminophen",
+              "any_of": [
+                "acetaminophen"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

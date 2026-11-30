@@ -11,3 +11,6 @@ records/
 
 # Local Claude app settings (machine-specific paths)
 .claude/
+
+# Eval run outputs (regenerate with python eval/run_eval.py)
+eval/results/
