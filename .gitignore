@@ -8,3 +8,6 @@ venv/
 
 # Local audit log of generated and signed notes (synthetic, but still not source code)
 records/
+
+# Local Claude app settings (machine-specific paths)
+.claude/

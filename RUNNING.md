@@ -5,19 +5,23 @@ All data is synthetic. Never run this on a real patient transcript.
 ## 1. One-time setup
 
 ```bash
-cd Clinicalscribe
+git clone https://github.com/raagapravija/clinical-scribe.git
+cd clinical-scribe
 python3 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
 ```
 
-`venv` is already created and installed on this machine, so here you only need
-`source venv/bin/activate` each time you open a new terminal.
+After that, you only need `source venv/bin/activate` each time you open a new terminal.
 
 ## 2. Settings (`.env`)
 
 `.env` holds your settings and keys. It is git-ignored, so it never gets committed.
-`.env.example` is the safe template to share.
+Create yours from the template:
+
+```bash
+cp .env.example .env
+```
 
 As shipped, everything in `.env` is commented out, so the scribe runs **fully offline**:
 no key, no cost, the same result every time.
