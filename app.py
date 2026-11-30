@@ -20,6 +20,7 @@ except ImportError:
 import streamlit as st
 
 from scribe import run_scribe, sign_note, SECTIONS
+from audit import log_event, new_encounter_id, read_events
 from run import CLEAN_TRANSCRIPT, SHORT_TRANSCRIPT, FABRICATED_DRAFT, NEGATION_FLIP_DRAFT
 
 SECTION_NAMES = {"S": "Subjective — what the patient reports",
@@ -40,6 +41,20 @@ ss = st.session_state
 ss.setdefault("result", None)    # last pipeline state (what the check actually looked at)
 ss.setdefault("signed", None)    # state after a sign attempt
 ss.setdefault("version", 0)      # bumps on each new result, to reset the edit boxes
+ss.setdefault("encounter_id", None)  # links all audit-log events for one note
+
+
+def show_records():
+    """Sidebar summary of the audit log. Called last, after any new event is written."""
+    with records_box:
+        st.divider()
+        st.header("Saved records")
+        events = read_events()
+        signed = [e for e in events if e["event"] == "signed"]
+        st.markdown(f"**{len(signed)}** signed note(s), **{len(events)}** event(s) logged")
+        st.caption("Saved on this computer in `records/notes.jsonl`.")
+        if ss.encounter_id:
+            st.caption(f"This note's ID: `{ss.encounter_id}`")
 
 
 def model_label(role):
@@ -47,9 +62,12 @@ def model_label(role):
     return m or "offline / auto-detect"
 
 
-def run(transcript, draft=None):
+def run(transcript, draft=None, event="generated"):
+    if event == "generated":
+        ss.encounter_id = new_encounter_id()
     with st.spinner("Writing and checking the note..."):
         ss.result = run_scribe(transcript, draft=draft)
+    log_event(event, ss.encounter_id, ss.result, source="web")
     ss.signed = None
     ss.version += 1
 
@@ -67,6 +85,7 @@ with st.sidebar:
     st.markdown(f"**Writes the note:** `{model_label('EXTRACT')}`")
     st.markdown(f"**Checks the note:** `{model_label('JUDGE')}`")
     st.caption("Change models in `.env`, then restart the app.")
+    records_box = st.container()   # filled in at the END, so counts include this click
     st.divider()
     st.warning("Synthetic data only. Never paste a real patient transcript.")
 
@@ -88,6 +107,7 @@ if st.button("Generate note", type="primary", disabled=not transcript.strip()):
 
 res = ss.result
 if res is None:
+    show_records()
     st.stop()
 
 # --- 2. note and flags -----------------------------------------------------------------
@@ -123,7 +143,7 @@ has_edits = current != {s: list(res["soap"].get(s, [])) for s in SECTIONS}
 if has_edits:
     st.info("You edited the note. Re-check it before signing.")
 if st.button("Re-check edited note", disabled=not has_edits):
-    run(res["transcript"], current)
+    run(res["transcript"], current, event="rechecked")
     st.rerun()
 
 # --- 3. sign-off -----------------------------------------------------------------------
@@ -137,6 +157,8 @@ locked_reason = ("the note is already signed" if already_signed else
                  "enter a clinician name" if not clinician.strip() else None)
 if st.button("Sign note", type="primary", disabled=locked_reason is not None):
     ss.signed = sign_note(res, clinician=clinician.strip())
+    log_event("signed" if ss.signed["finalized"] else "sign_refused",
+              ss.encounter_id, ss.signed, source="web")
 if locked_reason and not already_signed:
     st.caption(f"🔒 Signing locked: {locked_reason}.")
 
@@ -153,3 +175,5 @@ with st.expander("Trace (what each step did, and which model it used)"):
         st.text(line)
     st.caption(f"status: {final['status']} · degraded: {final.get('degraded')} · "
                f"finalized: {final.get('finalized')}")
+
+show_records()

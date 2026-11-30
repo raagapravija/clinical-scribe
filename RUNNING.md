@@ -48,7 +48,8 @@ Opens a page in your browser (http://localhost:8501). On it you can:
    red flags or edits that have not been re-checked, so nothing unsupported gets signed.
 5. Open **Trace** at the bottom to see what each step did and which model it used.
 
-The left sidebar shows which models are in use. Change them in `.env` and restart the app.
+Every note is saved to the audit log (see "Saved records" below). The left sidebar shows which
+models are in use and how many notes have been saved. Change them in `.env` and restart the app.
 Stop the app with Ctrl+C in the terminal.
 
 ## 4. Use a real model (optional)
@@ -108,3 +109,27 @@ This sends data to an external service, so synthetic data only.
 
 **Arize Phoenix (open source, can run locally):** needs a few lines of setup code
 (`arize-phoenix` plus `openinference-instrumentation-langchain`). It is not wired in yet.
+
+## 7. Saved records (audit log)
+
+Every note is saved on this computer in `records/notes.jsonl`, one line per event:
+
+| Event | When |
+|---|---|
+| `generated` | A draft note was written (web screen or `python run.py "..."`) |
+| `rechecked` | The clinician edited the note and it was checked again |
+| `signed` | The clinician signed. The note is final |
+| `sign_refused` | A sign attempt was blocked by open flags |
+
+Each line holds the time, the transcript, the note, the flags, the models used, the trace, and
+who signed. All events for one note share an `encounter_id`, so you can follow it from first
+draft to signature. Lines are only ever added, never changed.
+
+The test scenarios (`python run.py` with no transcript) do not write to the log.
+`records/` is git-ignored, so saved notes never go into the repository. Change the location
+with `CLINICAL_SCRIBE_AUDIT_LOG=/path/to/file.jsonl` in `.env`.
+
+To read the log:
+```bash
+python -c "from audit import read_events; [print(e['time'], e['event'], e['encounter_id'], e['signed_by']) for e in read_events()]"
+```

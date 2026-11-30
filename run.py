@@ -187,8 +187,11 @@ def scenarios():
 
 def main():
     if len(sys.argv) > 1:  # a transcript was passed on the command line
+        from audit import log_event, new_encounter_id
         state = run_scribe(" ".join(sys.argv[1:]))
         show_note(state, "your transcript")
+        rec = log_event("generated", new_encounter_id(), state, source="cli")
+        print(f"  saved to audit log: records/notes.jsonl (encounter {rec['encounter_id']})")
         return
     scenarios()
 
