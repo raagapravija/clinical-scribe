@@ -1,0 +1,139 @@
+{
+  "about": "Expected structured items for the 8 complete notes in golden_completeness.json (working-memory extraction eval). ALL DATA IS SYNTHETIC. Labels by the developer.",
+  "version": 1,
+  "expected": {
+    "bp-refill": {
+      "meds": {
+        "lisinopril": [
+          "continue",
+          "current"
+        ]
+      },
+      "allergies": [
+        "penicillin"
+      ],
+      "conditions": [
+        [
+          "blood pressure",
+          "confirmed"
+        ]
+      ]
+    },
+    "back-mri-hypothetical": {
+      "meds": {
+        "naproxen": [
+          "start"
+        ],
+        "ibuprofen": [
+          "stop"
+        ]
+      },
+      "allergies": [],
+      "conditions": [
+        [
+          "sciatica",
+          "possible"
+        ]
+      ]
+    },
+    "home-bp-units": {
+      "meds": {
+        "amlodipine": [
+          "start"
+        ],
+        "vitamin d": [
+          "start",
+          "current",
+          "continue"
+        ]
+      },
+      "allergies": [],
+      "conditions": [
+        [
+          "blood pressure",
+          "confirmed"
+        ]
+      ]
+    },
+    "long-visit": {
+      "meds": {
+        "atorvastatin": [
+          "current",
+          "continue"
+        ],
+        "ibuprofen": [
+          "stop"
+        ],
+        "omeprazole": [
+          "start"
+        ],
+        "acetaminophen": [
+          "start"
+        ]
+      },
+      "allergies": [
+        "codeine"
+      ],
+      "conditions": [
+        [
+          "reflux",
+          "confirmed"
+        ],
+        [
+          "osteoarthritis",
+          "confirmed"
+        ]
+      ]
+    },
+    "child-ear": {
+      "meds": {
+        "amoxicillin": [
+          "start"
+        ],
+        "acetaminophen": [
+          "start",
+          "current",
+          "continue"
+        ]
+      },
+      "allergies": [],
+      "conditions": [
+        [
+          "ear infection",
+          "confirmed"
+        ]
+      ]
+    },
+    "uti-suspected": {
+      "meds": {},
+      "allergies": [],
+      "conditions": []
+    },
+    "chest-family-hx": {
+      "meds": {},
+      "allergies": [],
+      "conditions": [
+        [
+          "angina",
+          "possible"
+        ]
+      ]
+    },
+    "ankle-sprain": {
+      "meds": {
+        "acetaminophen": [
+          "start",
+          "current",
+          "continue"
+        ]
+      },
+      "allergies": [],
+      "conditions": [
+        [
+          "sprain",
+          "confirmed"
+        ]
+      ]
+    }
+  }
+}

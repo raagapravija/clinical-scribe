@@ -1,0 +1,131 @@
+{
+  "about": "Small hand-checked sample for synthetic testing only. Not a complete or clinically validated drug database. Use RxNorm and RxClass (free, NLM) for real use.",
+  "drugs": {
+    "amoxicillin": [
+      "penicillin",
+      "beta-lactam"
+    ],
+    "penicillin": [
+      "penicillin",
+      "beta-lactam"
+    ],
+    "ampicillin": [
+      "penicillin",
+      "beta-lactam"
+    ],
+    "amoxicillin-clavulanate": [
+      "penicillin",
+      "beta-lactam"
+    ],
+    "cephalexin": [
+      "cephalosporin",
+      "beta-lactam"
+    ],
+    "azithromycin": [
+      "macrolide"
+    ],
+    "nitrofurantoin": [
+      "nitrofuran antibacterial"
+    ],
+    "sulfamethoxazole-trimethoprim": [
+      "sulfonamide antibiotic"
+    ],
+    "ibuprofen": [
+      "nsaid"
+    ],
+    "naproxen": [
+      "nsaid"
+    ],
+    "aspirin": [
+      "nsaid",
+      "antiplatelet"
+    ],
+    "acetaminophen": [
+      "analgesic (non-nsaid)"
+    ],
+    "codeine": [
+      "opioid"
+    ],
+    "tramadol": [
+      "opioid"
+    ],
+    "lisinopril": [
+      "ace inhibitor"
+    ],
+    "amlodipine": [
+      "calcium channel blocker"
+    ],
+    "metformin": [
+      "biguanide"
+    ],
+    "atorvastatin": [
+      "statin"
+    ],
+    "omeprazole": [
+      "proton pump inhibitor"
+    ],
+    "fluticasone": [
+      "inhaled corticosteroid"
+    ],
+    "albuterol": [
+      "short-acting beta agonist"
+    ],
+    "prednisone": [
+      "systemic corticosteroid"
+    ],
+    "sumatriptan": [
+      "triptan"
+    ],
+    "cetirizine": [
+      "antihistamine"
+    ],
+    "hydrocortisone": [
+      "topical corticosteroid"
+    ],
+    "vitamin d": [
+      "vitamin"
+    ],
+    "warfarin": [
+      "anticoagulant"
+    ]
+  },
+  "synonyms": {
+    "tylenol": "acetaminophen",
+    "paracetamol": "acetaminophen",
+    "advil": "ibuprofen",
+    "motrin": "ibuprofen",
+    "aleve": "naproxen",
+    "augmentin": "amoxicillin-clavulanate",
+    "keflex": "cephalexin",
+    "zithromax": "azithromycin",
+    "z-pack": "azithromycin",
+    "bactrim": "sulfamethoxazole-trimethoprim",
+    "prinivil": "lisinopril",
+    "zestril": "lisinopril",
+    "norvasc": "amlodipine",
+    "lipitor": "atorvastatin",
+    "prilosec": "omeprazole",
+    "flovent": "fluticasone",
+    "ventolin": "albuterol",
+    "proair": "albuterol",
+    "imitrex": "sumatriptan",
+    "zyrtec": "cetirizine",
+    "coumadin": "warfarin",
+    "macrobid": "nitrofurantoin",
+    "cholecalciferol": "vitamin d",
+    "vitamin d3": "vitamin d"
+  },
+  "allergy_classes": {
+    "penicillin": "penicillin",
+    "penicillins": "penicillin",
+    "amoxicillin": "penicillin",
+    "sulfa": "sulfonamide antibiotic",
+    "sulfa drugs": "sulfonamide antibiotic",
+    "nsaids": "nsaid",
+    "nsaid": "nsaid",
+    "aspirin": "nsaid",
+    "codeine": "opioid",
+    "opioids": "opioid",
+    "cephalosporins": "cephalosporin"
+  }
+}

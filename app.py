@@ -22,6 +22,8 @@ except ImportError:
 import streamlit as st
 
 from scribe import run_scribe, sign_note, decline_note, SECTIONS
+import store
+from memory import describe_update
 from audit import log_event, new_encounter_id, read_events, verify_log
 from run import CLEAN_TRANSCRIPT, SHORT_TRANSCRIPT, FABRICATED_DRAFT, NEGATION_FLIP_DRAFT
 
@@ -45,7 +47,26 @@ REFILL_MISSING_DRAFT = {
     "P": ["Refill lisinopril 10 mg daily for 3 months."],
 }
 
+SINUS_TRANSCRIPT = """\
+Patient: I have had a stuffy nose and pain over my cheeks for ten days.
+Patient: Now I have a fever and thick green mucus.
+Clinician: Your temperature is 100.8 and your cheeks are tender.
+Clinician: This looks like a bacterial sinus infection.
+Clinician: Start amoxicillin 500 mg three times a day for 10 days.
+Clinician: Keep taking your lisinopril 10 mg every day.
+Clinician: Come back if you are not better in a week.
+"""
+KNEE_FOLLOWUP_TRANSCRIPT = """\
+Patient: My knees are worse this month, especially the right one.
+Clinician: The right knee is swollen and tender, no redness.
+Clinician: This is a flare of your knee osteoarthritis.
+Clinician: Start naproxen 500 mg twice a day with food for two weeks.
+Clinician: Come back in two weeks so we can see how the knee is doing.
+"""
+
 SAMPLES = {
+    "Sinus infection (use patient P-0001)": (SINUS_TRANSCRIPT, None),
+    "Knee follow-up (use patient P-0002)": (KNEE_FOLLOWUP_TRANSCRIPT, None),
     "Knee pain": (CLEAN_TRANSCRIPT, None),
     "Knee pain, draft with a fabricated diagnosis and drug": (CLEAN_TRANSCRIPT, FABRICATED_DRAFT),
     "Knee pain, draft that reverses 'no fever'": (CLEAN_TRANSCRIPT, NEGATION_FLIP_DRAFT),
@@ -107,6 +128,15 @@ h1, h2, h3 { letter-spacing: -0.01em; }
 .final { border: 1px solid var(--line); border-left: 3px solid var(--accent); padding: 10px 14px;
   font-size: 13.5px; margin-top: 10px; background: #fff; }
 div.stButton > button { border-radius: 4px; font-weight: 600; }
+.hist { border: 1px solid var(--line); border-radius: 4px; padding: 10px 12px; margin: 4px 0 14px;
+  font-size: 12.5px; line-height: 1.5; background: var(--panel); }
+.hist .row { display: flex; gap: 10px; padding: 3px 0; border-bottom: 1px solid var(--line); }
+.hist .row:last-child { border-bottom: none; }
+.hist .k { width: 92px; flex: none; color: var(--muted); font-size: 11px; letter-spacing: .06em;
+  text-transform: uppercase; font-weight: 600; padding-top: 1px; }
+.hist .allergy { color: var(--red); font-weight: 600; }
+.issue.grey { border-left-color: var(--line); background: var(--panel); }
+.issue.grey .k { color: var(--muted); }
 textarea { font-size: 13.5px !important; line-height: 1.5 !important; }
 [data-testid="stExpander"] details { border-radius: 4px; border-color: var(--line); }
 </style>
@@ -120,6 +150,8 @@ ss.setdefault("result", None)        # last pipeline state (what the checks look
 ss.setdefault("decision", None)      # state after the clinician signed, declined, or was refused
 ss.setdefault("version", 0)          # bumps on each new result, to reset the edit boxes
 ss.setdefault("encounter_id", None)  # links all audit-log events for one note
+ss.setdefault("applied", None)       # record updates applied after signing (list), or None
+store.seed()                         # synthetic patients with history, created once
 
 e = html.escape
 
@@ -129,11 +161,12 @@ def model_label(role):
     return m or "offline"
 
 
-def run(transcript, draft=None, event="generated"):
+def run(transcript, draft=None, event="generated", patient_id=None):
     if event == "generated":
         ss.encounter_id = new_encounter_id()
+        ss.applied = None
     with st.spinner("Drafting and checking the note"):
-        ss.result = run_scribe(transcript, draft=draft)
+        ss.result = run_scribe(transcript, draft=draft, patient_id=patient_id)
     log_event(event, ss.encounter_id, ss.result, source="web")
     ss.decision = None
     ss.version += 1
@@ -164,6 +197,8 @@ def status_of(res, decision, has_edits):
     if res.get("flags"):
         n = len(res["flags"])
         return "red", "Blocked", f"{n} statement{'s' if n != 1 else ''} not supported by the transcript."
+    if any(a["severity"] == "block" for a in res.get("alerts", [])):
+        return "red", "Conflict", "The note conflicts with the patient record. See Patient record check."
     if has_edits:
         return "amber", "Edited", "Re-check the edited note before signing."
     if res.get("omissions"):
@@ -179,8 +214,51 @@ st.markdown('<div class="topbar"><div class="brand">Clinical Scribe<small>AI-dra
 left, right = st.columns([5, 7], gap="large")
 
 # --- left: transcript --------------------------------------------------------------------
+def history_panel(rec):
+    allergies = ", ".join(f'<span class="allergy">{e(a["substance"])}</span>'
+                          + (f' ({e(a["reaction"])})' if a.get("reaction") else "")
+                          for a in rec["allergies"]) or "None recorded"
+    meds = "<br>".join(e(f'{m["name"]} {m.get("dose") or ""} {m.get("frequency") or ""}'.strip())
+                       for m in rec["active_meds"]) or "None recorded"
+    conds = "<br>".join(e(c["name"] + (" (possible)" if c["certainty"] == "possible" else ""))
+                        for c in rec["conditions"]) or "None recorded"
+    visits = "<br>".join(e(f'{v["decided_at"][:10]}  {v["status"].replace("_", " ")}'
+                           + (f' by {v["signed_by"]}' if v.get("signed_by") else ""))
+                         for v in rec["encounters"][:5]) or "No previous visits"
+    stopped = ", ".join(e(m["name"]) for m in rec["stopped_meds"])
+    rows = [("Allergies", allergies), ("Medications", meds), ("Conditions", conds)]
+    if stopped:
+        rows.append(("Stopped", stopped))
+    rows.append(("Visits", visits))
+    st.markdown('<div class="hist">' + "".join(f'<div class="row"><span class="k">{k}</span><span>{v}</span></div>'
+                                               for k, v in rows) + "</div>", unsafe_allow_html=True)
+
+
 with left:
-    st.markdown('<p class="label">Encounter transcript</p>', unsafe_allow_html=True)
+    st.markdown('<p class="label">Patient</p>', unsafe_allow_html=True)
+    patients = store.list_patients()
+    options = ["No patient selected"] + [f'{p["id"]}  {p["name"]}' for p in patients]
+    if "pending_patient" in ss:   # set by "Create patient" on the previous run
+        ss.patient_choice = ss.pop("pending_patient")
+    choice = st.selectbox("Patient", options, label_visibility="collapsed", key="patient_choice")
+    patient_id = None if choice == options[0] else choice.split()[0]
+    if ss.get("patient_for_result") != patient_id:
+        ss.result, ss.decision, ss.applied = None, None, None   # never show a draft under the wrong patient
+        ss.patient_for_result = patient_id
+    if patient_id:
+        history_panel(store.get_record(patient_id))
+    else:
+        st.markdown('<p class="note-line">Without a patient, the note is checked against the transcript '
+                    'only, with no medication or allergy history.</p>', unsafe_allow_html=True)
+    with st.expander("Add a new patient"):
+        new_name = st.text_input("Full name", key="new_name", placeholder="Synthetic name only")
+        new_dob = st.text_input("Date of birth", key="new_dob", placeholder="YYYY-MM-DD")
+        if st.button("Create patient", disabled=not new_name.strip()):
+            pid = store.create_patient(new_name, new_dob or None)
+            ss.pending_patient = f"{pid}  {new_name.strip()}"
+            st.rerun()
+
+    st.markdown('<p class="label" style="margin-top:6px">Encounter transcript</p>', unsafe_allow_html=True)
     sample = st.selectbox("Load a sample encounter", list(SAMPLES), label_visibility="collapsed")
     sample_text, sample_draft = SAMPLES[sample]
     transcript = st.text_area("Transcript", value=sample_text, height=420, key=f"transcript_{sample}",
@@ -190,7 +268,7 @@ with left:
         st.markdown('<p class="note-line">This sample checks a draft written elsewhere against the '
                     'transcript, instead of drafting a new one.</p>', unsafe_allow_html=True)
     if st.button("Draft note", type="primary", disabled=not transcript.strip(), use_container_width=True):
-        run(transcript, sample_draft)
+        run(transcript, sample_draft, patient_id=patient_id)
         st.rerun()   # redraw from the top so the header shows the new encounter ID
 
 res = ss.result
@@ -255,9 +333,24 @@ with right:
                         'for missing allergies, medications and plan items manually.</p>',
                         unsafe_allow_html=True)
 
+        alerts = res.get("alerts", [])
+        blocking = [a for a in alerts if a["severity"] == "block"]
+        if res.get("patient_id"):
+            st.markdown(f'<div class="section-head"><span>Patient record check</span>'
+                        f'<em>Against the record of {e(res["patient_id"])}</em></div>', unsafe_allow_html=True)
+            if res.get("entities") is None:
+                st.markdown('<p class="note-line">Not checked (requires a checking model).</p>', unsafe_allow_html=True)
+            elif not alerts:
+                st.markdown('<p class="note-line">No conflicts with the patient record.</p>', unsafe_allow_html=True)
+            names = {"block": ("red", "Conflict"), "warn": ("amber", "Warning"), "info": ("grey", "Note")}
+            for a in alerts:
+                cls, word = names[a["severity"]]
+                st.markdown(f'<div class="issue {cls}"><span class="k">{word}: {e(a["kind"].replace("_", " "))}'
+                            f'</span><br>{e(a["message"])}</div>', unsafe_allow_html=True)
+
         if has_edits and not decided:
             if st.button("Re-check edited note"):
-                run(res["transcript"], current, event="rechecked")
+                run(res["transcript"], current, event="rechecked", patient_id=res.get("patient_id"))
                 st.rerun()
 
         # --- decision ----------------------------------------------------------------
@@ -272,8 +365,28 @@ with right:
             else:
                 extra = (" Possible omissions were reviewed before signing."
                          if decision.get("omissions_acknowledged") else "")
+                if decision.get("alerts_acknowledged"):
+                    extra += " Record conflicts were acknowledged before signing."
                 st.markdown(f'<div class="final">Signed by <b>{e(decision["signed_by"])}</b>. '
                             f'The note is final.{e(extra)}</div>', unsafe_allow_html=True)
+                proposals = decision.get("proposed_updates") or []
+                if decision.get("patient_id") and proposals:
+                    st.markdown(f'<div class="section-head"><span>Update patient record</span>'
+                                f'<em>Nothing changes until you approve it</em></div>', unsafe_allow_html=True)
+                    if ss.applied is not None:
+                        done = "<br>".join(e(describe_update(u)) for u in ss.applied) or "No changes approved."
+                        st.markdown(f'<div class="final">Applied to {e(decision["patient_id"])} by '
+                                    f'<b>{e(decision["signed_by"])}</b>:<br>{done}</div>', unsafe_allow_html=True)
+                    else:
+                        picked = [u for i, u in enumerate(proposals)
+                                  if st.checkbox(describe_update(u), key=f"upd_{ss.version}_{i}")]
+                        if st.button("Apply approved updates to the record", type="primary"):
+                            store.apply_updates(decision["patient_id"], ss.encounter_id, picked,
+                                                approved_by=decision["signed_by"])
+                            ss.applied = picked
+                            log_event("record_updated", ss.encounter_id,
+                                      {**decision, "applied_updates": picked}, source="web")
+                            st.rerun()
         else:
             clinician = st.text_input("Clinician name", placeholder="Name of the reviewing clinician")
             acknowledged = False
@@ -282,11 +395,17 @@ with right:
                     f"I reviewed the {len(omissions)} possibly missing item"
                     f"{'s' if len(omissions) != 1 else ''} and they are not needed in this note.",
                     key=f"ack_{ss.version}")
+            alerts_ack = False
+            if blocking:
+                alerts_ack = st.checkbox(
+                    f"I have reviewed the {len(blocking)} record conflict{'s' if len(blocking) != 1 else ''} "
+                    "above and still want to sign this note.", key=f"alerts_ack_{ss.version}")
             reason = st.text_input("Reason for declining", placeholder="Required only to decline",
                                    key=f"reason_{ss.version}")
 
             sign_block = ("the unsupported statements are corrected" if res.get("flags") else
                           "the edited note is re-checked" if has_edits else
+                          "the record conflicts are acknowledged" if blocking and not alerts_ack else
                           "the possibly missing items are reviewed" if omissions and not acknowledged else
                           "the clinician name is entered" if not clinician.strip() else None)
             decline_block = ("enter the clinician name" if not clinician.strip() else
@@ -297,15 +416,21 @@ with right:
                 if st.button("Sign note", type="primary", disabled=sign_block is not None,
                              use_container_width=True):
                     ss.decision = sign_note(res, clinician=clinician.strip(),
-                                            acknowledge_omissions=acknowledged)
+                                            acknowledge_omissions=acknowledged, acknowledge_alerts=alerts_ack)
                     log_event("signed" if ss.decision["finalized"] else "sign_refused",
                               ss.encounter_id, ss.decision, source="web")
+                    if ss.decision["finalized"] and res.get("patient_id"):
+                        store.save_encounter(res["patient_id"], ss.encounter_id, "signed",
+                                             clinician.strip(), ss.decision["soap"])
                     st.rerun()
             with b2:
                 if st.button("Decline draft", disabled=decline_block is not None,
                              use_container_width=True):
                     ss.decision = decline_note(res, clinician=clinician.strip(), reason=reason)
                     log_event("declined", ss.encounter_id, ss.decision, source="web")
+                    if res.get("patient_id"):
+                        store.save_encounter(res["patient_id"], ss.encounter_id, "declined",
+                                             None, ss.decision["soap"])
                     st.rerun()
             if sign_block:
                 st.markdown(f'<p class="note-line">Signing is unavailable until {e(sign_block)}. '

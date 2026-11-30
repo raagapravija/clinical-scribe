@@ -31,7 +31,7 @@ no key, no cost, the same result every time.
 ```bash
 python run.py
 ```
-Runs the 10 built-in scenarios and checks them. It should end with `All scenario checks passed.`
+Runs the 11 built-in scenarios and checks them. It should end with `All scenario checks passed.`
 
 ```bash
 python run.py "Patient: I have a sore throat. Clinician: There is no fever."
@@ -145,6 +145,7 @@ the checking instead.
 | 8 | Tampering with a temporary audit log: edit, delete, swap, insert, garble | Each one is caught at the right line |
 | 9 | Fake completeness checker: dropped allergy, made-up note quote, failed check, invented fact | Each is handled safely; signing needs the review tick, which never overrides flags |
 | 10 | Clinician declines a draft (with and without open flags) | Declined with the reason recorded; a later sign attempt is refused; no name or no reason is refused |
+| 11 | Patient memory with a temporary database | Invented items dropped; allergy conflict blocks (also by brand name); duplicate NSAIDs warn; unmentioned meds noted; record changes need an approver; stopped meds kept |
 
 ## 6. Tracing
 
@@ -292,3 +293,52 @@ The datasets and evals live in this repo (in git, versioned with the code, free,
 `--min-catch` gate). Tracing is on, so every eval run also appears in LangSmith call by call.
 Moving the datasets into LangSmith would add side-by-side comparison of runs and annotation
 queues for a clinician to review labels; it is worth it once that review happens.
+
+## 9. Patient memory (history across visits)
+
+The scribe keeps three kinds of memory:
+
+| Memory | Scope | Where |
+|---|---|---|
+| Short-term | This encounter: later turns read against earlier ones | Every check gets the whole transcript |
+| Working | This note: structured medications (dose, frequency, start / continue / stop / change), allergies, conditions (confirmed / possible) | Extracted from the draft note by the checking model; every item needs a quote found in the note |
+| Long-term | This patient: allergies, active and stopped medications, conditions, past visits | `records/scribe.db` (SQLite, git-ignored), through `store.py` |
+
+**On the screen:** choose a patient first (or add one). The history panel shows allergies (in
+red), current medications, conditions, stopped medications and past visits. Without a patient,
+the note is checked against the transcript only.
+
+**Patient record check** (plain code, no AI) compares the note with the record:
+
+| Alert | Example | Effect |
+|---|---|---|
+| Conflict: allergy | Amoxicillin started, penicillin allergy on file (also by brand name, e.g. Augmentin) | **Signing locked** until the clinician ticks that they reviewed it |
+| Warning: related allergy | Cephalexin (a related beta-lactam) with a penicillin allergy | Shown |
+| Warning: duplicate class | Naproxen started while ibuprofen is active (two NSAIDs) | Shown |
+| Warning: unknown drug | A drug not in the reference list | Shown: its checks could not run |
+| Note: not mentioned | Atorvastatin active on file but not mentioned today | Shown |
+| Note: dose differs / restarted | Lisinopril 20 mg today, 10 mg on file | Shown |
+
+**Updating the record:** after signing, the screen lists the changes the note implies (add or
+stop a medication, add an allergy or condition), all unticked. Nothing changes until the
+clinician ticks and applies them. Every applied change keeps who approved it and which visit it
+came from (`record_changes`), and stopped medications are kept, never deleted. A declined note
+changes nothing.
+
+```bash
+python store.py seed          # 3 synthetic patients (created automatically on first app start)
+python store.py show P-0001   # print one patient's record
+python eval/run_entities_eval.py
+```
+
+**Drug reference:** `data/drug_reference.json` is a small hand-checked sample (27 drugs, brand
+names, allergy classes) for synthetic testing only. Real use needs RxNorm and RxClass (free, US
+National Library of Medicine). Drug codes (RxNorm, ICD-10) are not mapped yet; that needs the
+official code files.
+
+**Entity extraction eval (8 notes):** medications 12/12 found with the right action, allergies
+2/2, conditions 8/8, certainty 7/8 (Claude marked "acid reflux, likely..." as possible; the
+clinician had said "I think", so this is a judgement call), no extra medications.
+
+**Moving to Supabase later:** `schema.sql` has the same tables for Postgres, with a note on
+row-level security so the change history cannot be edited. Only `store.py` needs to change.

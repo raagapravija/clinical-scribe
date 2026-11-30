@@ -7,11 +7,15 @@ deliberately small and runs offline (see llm.py). The path to real scale and pro
 (streaming ASR, terminology grounding, EHR write-back, Arize observability, evaluation gates)
 is described in the case study writeup, not coded here.
 
-    START -> ingest -> extract -> faithfulness -> completeness -> review_gate -> END
+    START -> ingest -> extract -> faithfulness -> completeness -> reconcile -> review_gate -> END
                           |            |               |                |
               (offline: grounded   anything in    anything critical   flags?     -> blocked
                extraction)         the note NOT   in the transcript   omissions? -> review them
                                    in transcript? MISSING from note?  clean?     -> ready
+
+reconcile (only when a patient is selected): pull structured items out of the note (working
+memory), look up the patient's record (long-term memory), and raise alerts in plain code:
+a drug the patient is allergic to BLOCKS signing until the clinician acknowledges it.
 
 The graph NEVER marks a note final. Finalization happens only in sign_note(), which represents
 a human clinician reviewing and signing. A note with open faithfulness flags cannot be signed,
@@ -38,6 +42,11 @@ class State(TypedDict, total=False):
     omissions: List[dict]        # critical transcript facts possibly missing from the note
     completeness_checked: bool   # False when no model was available (offline)
     omissions_acknowledged: bool # the clinician confirmed they reviewed the possible omissions
+    patient_id: Optional[str]    # selected patient (long-term memory); None = no patient context
+    entities: Optional[dict]     # working memory: structured meds / allergies / conditions in the note
+    alerts: List[dict]           # reconciliation against the patient record (block / warn / info)
+    proposed_updates: List[dict] # record changes this note implies, applied only after approval
+    alerts_acknowledged: bool    # the clinician acknowledged blocking alerts before signing
     declined_by: Optional[str]   # clinician who declined the note (it can then never be signed)
     decline_reason: Optional[str]
     status: str
@@ -97,10 +106,34 @@ def n_completeness(state: State):
             **_record_path(state, events), "trace": _trace(state, f"{msg} [{'; '.join(events)}]")}
 
 
+def n_reconcile(state: State):
+    pid = state.get("patient_id")
+    if not pid:
+        return {"entities": None, "alerts": [], "proposed_updates": [],
+                "trace": _trace(state, "reconcile: skipped (no patient selected)")}
+    import store, memory   # imported here so the pipeline still runs without them
+    events = []
+    entities = memory.extract_entities(state["soap"], events)
+    if entities is None:
+        return {"entities": None, "alerts": [], "proposed_updates": [], **_record_path(state, events),
+                "trace": _trace(state, f"reconcile: NOT CHECKED against {pid} [{'; '.join(events)}]")}
+    record = store.get_record(pid)
+    alerts = memory.reconcile(entities, record)
+    proposals = memory.propose_updates(entities, record)
+    counts = {k: sum(a["severity"] == k for a in alerts) for k in ("block", "warn", "info")}
+    return {"entities": entities, "alerts": alerts, "proposed_updates": proposals,
+            **_record_path(state, events),
+            "trace": _trace(state, f"reconcile: {pid}: {counts['block']} blocking, {counts['warn']} warning, "
+                                   f"{counts['info']} info alert(s); {len(proposals)} proposed record update(s) "
+                                   f"[{'; '.join(events)}]")}
+
+
 def n_review_gate(state: State):
     flags = state.get("flags", [])
     if flags:
         status = "blocked_unsupported_statements"
+    elif any(a["severity"] == "block" for a in state.get("alerts", [])):
+        status = "blocked_record_conflict"
     elif state.get("omissions"):
         status = "draft_needs_review_possible_omissions"
     else:
@@ -119,13 +152,14 @@ def build():
     g = StateGraph(State)
     for name, fn in [("ingest", n_ingest), ("extract", n_extract),
                      ("faithfulness", n_faithfulness), ("completeness", n_completeness),
-                     ("review_gate", n_review_gate)]:
+                     ("reconcile", n_reconcile), ("review_gate", n_review_gate)]:
         g.add_node(name, fn)
     g.add_edge(START, "ingest")
     g.add_edge("ingest", "extract")
     g.add_edge("extract", "faithfulness")
     g.add_edge("faithfulness", "completeness")
-    g.add_edge("completeness", "review_gate")
+    g.add_edge("completeness", "reconcile")
+    g.add_edge("reconcile", "review_gate")
     g.add_edge("review_gate", END)
     return g.compile()
 
@@ -133,19 +167,21 @@ def build():
 APP = build()
 
 
-def run_scribe(transcript: str, draft: Optional[dict] = None) -> State:
+def run_scribe(transcript: str, draft: Optional[dict] = None, patient_id: Optional[str] = None) -> State:
     """Run one encounter through the pipeline and return the DRAFT note state.
 
     The result is always a draft that requires clinician review. Pass `draft` to verify a note
     that was produced elsewhere instead of extracting a fresh one.
     """
-    init: State = {"transcript": transcript, "trace": [], "model_path": [], "degraded": False}
+    init: State = {"transcript": transcript, "trace": [], "model_path": [], "degraded": False,
+                   "patient_id": patient_id}
     if draft is not None:
         init["draft"] = draft
     return APP.invoke(init)
 
 
-def sign_note(state: State, clinician: str, acknowledge_omissions: bool = False) -> State:
+def sign_note(state: State, clinician: str, acknowledge_omissions: bool = False,
+              acknowledge_alerts: bool = False) -> State:
     """Human sign-off. This is the only path to a final note.
 
     - Refused while any statement is unsupported, so a fabricated symptom or dose can never
@@ -163,14 +199,21 @@ def sign_note(state: State, clinician: str, acknowledge_omissions: bool = False)
         return {**state, "status": "unsigned_needs_correction", "finalized": False,
                 "signed_by": None,
                 "trace": _trace(state, f"sign_note: REFUSED, {len(state['flags'])} unsupported statement(s) must be corrected first")}
+    blocking = [a for a in state.get("alerts", []) if a["severity"] == "block"]
+    if blocking and not acknowledge_alerts:
+        return {**state, "status": "unsigned_record_conflict_not_acknowledged", "finalized": False,
+                "signed_by": None,
+                "trace": _trace(state, f"sign_note: REFUSED, {len(blocking)} blocking record conflict(s) not acknowledged")}
     omissions = state.get("omissions", [])
     if omissions and not acknowledge_omissions:
         return {**state, "status": "unsigned_omissions_not_reviewed", "finalized": False,
                 "signed_by": None,
                 "trace": _trace(state, f"sign_note: REFUSED, {len(omissions)} possible omission(s) not yet reviewed")}
     note = f", after reviewing {len(omissions)} possible omission(s)" if omissions else ""
+    if blocking:
+        note += f", after acknowledging {len(blocking)} record conflict(s)"
     return {**state, "status": "final_signed", "finalized": True, "signed_by": clinician,
-            "omissions_acknowledged": bool(omissions),
+            "omissions_acknowledged": bool(omissions), "alerts_acknowledged": bool(blocking),
             "trace": _trace(state, f"sign_note: reviewed and signed by {clinician}{note}")}
 
 

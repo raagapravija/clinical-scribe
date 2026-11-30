@@ -13,6 +13,7 @@ to signature:
     signed      -> the clinician signed; the note is final
     sign_refused-> a sign attempt was blocked (open flags)
     declined    -> the clinician declined the draft, with a reason; it can never be signed
+    record_updated -> after signing, the clinician approved changes to the patient record
 
 TAMPER-EVIDENT: every line carries `prev_hash` (the fingerprint of the line before it) and
 `hash` (the fingerprint of itself, including prev_hash). Editing, deleting, inserting or
@@ -80,6 +81,12 @@ def log_event(event, encounter_id, state, source):
         "omissions": state.get("omissions", []),
         "completeness_checked": state.get("completeness_checked", False),
         "omissions_acknowledged": state.get("omissions_acknowledged", False),
+        "patient_id": state.get("patient_id"),
+        "entities": state.get("entities"),
+        "alerts": state.get("alerts", []),
+        "alerts_acknowledged": state.get("alerts_acknowledged", False),
+        "proposed_updates": state.get("proposed_updates", []),
+        "applied_updates": state.get("applied_updates", []),
         "note": state.get("soap", {}),
         "transcript": state.get("transcript", ""),
         "trace": state.get("trace", []),

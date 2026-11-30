@@ -261,6 +261,93 @@ def decline_check():
             print(f"  declining with {why:<12} refused")
 
 
+def patient_memory_check():
+    """Scenario 11: patient memory. Extraction rules, reconciliation alerts, sign-off, approvals."""
+    import json, tempfile
+    import store, memory
+    print("\n=== 11. Patient memory: history, reconciliation, approved updates ===")
+    with tempfile.TemporaryDirectory() as tmp:
+        saved = os.environ.get("CLINICAL_SCRIBE_DB")
+        os.environ["CLINICAL_SCRIBE_DB"] = os.path.join(tmp, "test.db")
+        try:
+            pid = store.create_patient("Test Patient (synthetic)")
+            store.apply_updates(pid, "seed", [
+                {"action": "add_allergy", "substance": "penicillin", "reaction": "hives"},
+                {"action": "start_med", "name": "ibuprofen", "dose": "400 mg", "frequency": "twice daily"},
+                {"action": "start_med", "name": "atorvastatin", "dose": "20 mg", "frequency": "at night"},
+            ], approved_by="seed")
+
+            # Extraction keeps only items whose quote is really in the note.
+            note = {"S": [], "O": [], "A": ["Possible sinus infection."],
+                    "P": ["Start amoxicillin 500 mg three times daily.", "Start naproxen 500 mg twice daily."]}
+            fake = FakeCompletenessModel(json.dumps({
+                "medications": [
+                    {"name": "amoxicillin", "dose": "500 mg", "frequency": "three times daily", "action": "start",
+                     "quote": "Start amoxicillin 500 mg three times daily"},
+                    {"name": "naproxen", "dose": "500 mg", "frequency": "twice daily", "action": "start",
+                     "quote": "Start naproxen 500 mg twice daily"},
+                    {"name": "warfarin", "dose": "5 mg", "frequency": "daily", "action": "start",
+                     "quote": "Start warfarin 5 mg daily"}],
+                "allergies": [],
+                "conditions": [{"name": "sinus infection", "certainty": "possible", "quote": "Possible sinus infection"}]}), {})
+            events = []
+            ents = memory.extract_entities(note, events, model=fake)
+            names = [m["generic"] for m in ents["medications"]]
+            assert names == ["amoxicillin", "naproxen"], "a medication not in the note (warfarin) must be dropped"
+            assert "dropped 1" in events[0]
+            print(f"  extraction: {names}; invented warfarin dropped")
+
+            rec = store.get_record(pid)
+            alerts = memory.reconcile(ents, rec)
+            kinds = [(a["severity"], a["kind"]) for a in alerts]
+            for a in alerts:
+                print(f"  {a['severity'].upper():<5} {a['message']}")
+            assert ("block", "allergy_conflict") in kinds, "amoxicillin with a penicillin allergy must block"
+            assert ("warn", "duplicate_class") in kinds, "naproxen with active ibuprofen must warn"
+            assert any(k == "not_mentioned" and "atorvastatin" in a["message"]
+                       for a, (_, k) in zip(alerts, kinds)), "an unmentioned active med must be noted"
+            assert kinds[0][0] == "block", "blocking alerts come first"
+
+            # A brand name still triggers the allergy check through the reference.
+            brand = {"medications": [{"name": "Augmentin", "dose": "", "frequency": "", "action": "start",
+                                      "generic": memory.normalize_drug("Augmentin")}], "allergies": [], "conditions": []}
+            assert any(a["kind"] == "allergy_conflict" for a in memory.reconcile(brand, rec)), \
+                "Augmentin (a penicillin) must conflict with a penicillin allergy"
+            print("  brand name Augmentin also caught against the penicillin allergy")
+
+            # Sign-off: blocking alerts need acknowledgment; flags still win.
+            state = {"flags": [], "omissions": [], "alerts": alerts, "trace": [], "patient_id": pid}
+            assert sign_note(state, "Dr. Rao (synthetic)")["status"] == "unsigned_record_conflict_not_acknowledged"
+            ok = sign_note(state, "Dr. Rao (synthetic)", acknowledge_alerts=True)
+            assert ok["finalized"] and ok["alerts_acknowledged"], "acknowledged conflicts can be signed, and it is recorded"
+            assert not sign_note({**state, "flags": [{"statement": "x"}]}, "Dr. Rao (synthetic)",
+                                 acknowledge_alerts=True)["finalized"], "acknowledging never overrides flags"
+            print("  sign-off: refused until conflicts acknowledged; flags still block")
+
+            # Record changes only with an approving clinician; nothing is deleted.
+            proposals = memory.propose_updates(ents, rec)
+            try:
+                store.apply_updates(pid, "enc1", proposals, approved_by="")
+                raise AssertionError("record changes without an approving clinician must be refused")
+            except ValueError:
+                pass
+            before = store.get_record(pid)
+            assert len(before["active_meds"]) == 2, "proposals alone must not change the record"
+            store.apply_updates(pid, "enc1", proposals + [{"action": "stop_med", "name": "ibuprofen"}],
+                                approved_by="Dr. Rao (synthetic)")
+            after = store.get_record(pid)
+            active = sorted(m["name"] for m in after["active_meds"])
+            assert active == ["amoxicillin", "atorvastatin", "naproxen"], active
+            assert [m["name"] for m in after["stopped_meds"]] == ["ibuprofen"], "stopped meds are kept, not deleted"
+            assert len(after["changes"]) == 3 + len(proposals) + 1, "every applied change is recorded"
+            print(f"  record: changes need an approver; after approval active = {active}; ibuprofen kept as stopped")
+        finally:
+            if saved is None:
+                os.environ.pop("CLINICAL_SCRIBE_DB", None)
+            else:
+                os.environ["CLINICAL_SCRIBE_DB"] = saved
+
+
 def tamper_check():
     """Scenario 8: every kind of tampering with the audit log is detected."""
     import json, tempfile
@@ -384,6 +471,9 @@ def scenarios():
 
     # 10. The clinician can decline any draft with a reason; a declined note is never signable.
     decline_check()
+
+    # 11. Patient memory: extraction, reconciliation, sign-off rule, approved record updates.
+    patient_memory_check()
 
     # --- assertions (this is the test) ------------------------------------------------
     assert all(clean["soap"][s] for s in ("S", "O", "A", "P")), "clean note missing a SOAP section"
