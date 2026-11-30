@@ -31,6 +31,7 @@ class State(TypedDict, total=False):
     draft: Optional[dict]        # a note produced elsewhere (e.g. a vendor model) to verify
     soap: dict
     flags: List[dict]
+    evidence: List[dict]         # supported statements + the transcript quote that proves each
     status: str
     review_required: bool
     finalized: bool
@@ -72,9 +73,9 @@ def n_extract(state: State):
 
 
 def n_faithfulness(state: State):
-    events = []
-    flags = check_faithfulness(state["transcript"], state["soap"], events)
-    return {"flags": flags, **_record_path(state, events),
+    events, evidence = [], []
+    flags = check_faithfulness(state["transcript"], state["soap"], events, evidence)
+    return {"flags": flags, "evidence": evidence, **_record_path(state, events),
             "trace": _trace(state, f"faithfulness: {len(flags)} unsupported statement(s) [{'; '.join(events)}]")}
 
 

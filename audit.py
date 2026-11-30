@@ -43,6 +43,7 @@ def log_event(event, encounter_id, state, source):
         "degraded": state.get("degraded", False),
         "model_path": state.get("model_path", []),
         "flags": state.get("flags", []),
+        "evidence": state.get("evidence", []),
         "note": state.get("soap", {}),
         "transcript": state.get("transcript", ""),
         "trace": state.get("trace", []),

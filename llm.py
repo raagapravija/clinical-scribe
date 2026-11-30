@@ -209,16 +209,20 @@ def _extract_offline(transcript):
 
 # --- CHECK FAITHFULNESS: is every statement supported by the transcript? --------------
 
-def check_faithfulness(transcript, soap, events=None):
+def check_faithfulness(transcript, soap, events=None, evidence=None):
     """Return the list of statements NOT supported by the transcript (candidate fabrications).
 
-    Each item is {"section", "statement", "unsupported"} where unsupported lists the salient
-    tokens that never appear in the transcript. An empty list means every statement is grounded.
+    Each item is {"section", "statement", "unsupported"} where unsupported lists the reasons
+    (missing words offline; the judge's reason, a failed check, or a quote that could not be
+    found, with a model). An empty list means every statement is grounded.
+
+    If `evidence` is a list, the model path appends {"section", "statement", "quote"} for
+    every statement it found supported: the exact transcript line that proves it.
     """
     model, reason = _get_model("judge")
     if model is not None:
         try:
-            result = _faithfulness_with_model(model, transcript, soap)
+            result = _faithfulness_with_model(model, transcript, soap, evidence)
             _note(events, f"faithfulness via {reason}")
             return result
         except Exception as e:
@@ -293,10 +297,16 @@ _EXTRACT_SYSTEM = (
 )
 
 _JUDGE_SYSTEM = (
-    "You are a strict faithfulness checker for clinical notes. Given a transcript and one "
-    "statement from a draft note, answer with EXACTLY 'SUPPORTED' if the transcript directly "
-    "supports the statement, or 'UNSUPPORTED' if it adds anything not present in the transcript. "
-    "When in doubt, answer UNSUPPORTED. Reply with the single word only."
+    "You are a strict faithfulness checker for clinical notes. You get a transcript and ONE "
+    "statement from a draft note. Decide whether the transcript directly supports the "
+    "statement. If the statement adds anything not present in the transcript (a symptom, "
+    "finding, diagnosis, drug, dose, number, side, or a flipped negation), it is UNSUPPORTED. "
+    "When in doubt, answer UNSUPPORTED.\n"
+    "Reply with STRICT JSON only, no other text:\n"
+    '{"verdict": "SUPPORTED" or "UNSUPPORTED", '
+    '"quote": "the exact words copied from the transcript that prove it, or empty if unsupported", '
+    '"reason": "a few words, only if unsupported"}\n'
+    "The quote must be copied character for character from the transcript."
 )
 
 
@@ -318,13 +328,81 @@ def _extract_with_model(model, transcript):
     return {s: [str(x) for x in data.get(s, [])] for s in SECTIONS}
 
 
-def _faithfulness_with_model(model, transcript, soap):
+def _norm(text):
+    """Lowercase, straighten quotes, collapse spaces: for checking a quote is really there."""
+    text = text.lower().replace("\u2019", "'").replace("\u2018", "'")
+    text = text.replace("\u201c", '"').replace("\u201d", '"')
+    return re.sub(r"\s+", " ", text).strip(" .,;:\"'")
+
+
+def _quote_in(quote, source):
+    """True if every part of the quote (parts may be joined with "...") is in the transcript."""
+    parts = [_norm(p) for p in re.split(r"\.\.\.|\u2026", quote)]
+    parts = [p for p in parts if p]
+    return bool(parts) and all(p in source for p in parts)
+
+
+def _parse_verdict(raw):
+    """Read the judge's JSON reply. Returns (verdict, quote, reason) or None if unreadable."""
+    raw = re.sub(r"^```(json)?|```$", "", raw.strip(), flags=re.MULTILINE).strip()
+    match = re.search(r"\{.*\}", raw, flags=re.DOTALL)
+    if not match:
+        return None
+    try:
+        data = json.loads(match.group(0))
+    except json.JSONDecodeError:
+        return None
+    verdict = str(data.get("verdict", "")).strip().upper()
+    if verdict not in ("SUPPORTED", "UNSUPPORTED"):
+        return None
+    return verdict, str(data.get("quote") or "").strip(), str(data.get("reason") or "").strip()
+
+
+def _faithfulness_with_model(model, transcript, soap, evidence=None):
+    """Check every statement ON ITS OWN, as separate calls run in parallel.
+
+    One call per statement keeps each check isolated: the judge sees only the transcript and
+    that one claim. Running them in parallel only changes the waiting time, not the checks.
+
+    Fail-safe rules (each one blocks signing for that statement):
+    - the call for that statement failed            -> "check failed"
+    - the reply could not be read                    -> "check reply unreadable"
+    - the judge said UNSUPPORTED                     -> the judge's reason
+    - the judge said SUPPORTED but its quote is not
+      really in the transcript (a made-up quote)     -> "proof quote not found in transcript"
+    If EVERY call fails (bad key, provider down), raise, so the caller falls back offline and
+    reports it, instead of flagging every statement.
+    """
+    items = [(section, statement) for section in SECTIONS for statement in soap.get(section, [])]
+    if not items:
+        return []
+    requests = [[("system", _JUDGE_SYSTEM),
+                 ("human", f"TRANSCRIPT:\n{transcript}\n\nSTATEMENT: {statement}")]
+                for _section, statement in items]
+    workers = int(os.environ.get("CLINICAL_SCRIBE_JUDGE_CONCURRENCY", "5"))
+    replies = model.batch(requests, config={"max_concurrency": workers}, return_exceptions=True)
+
+    failures = [r for r in replies if isinstance(r, Exception)]
+    if len(failures) == len(replies):
+        raise failures[0]
+
+    source = _norm(transcript)
     flags = []
-    for section in SECTIONS:
-        for statement in soap.get(section, []):
-            user = f"TRANSCRIPT:\n{transcript}\n\nSTATEMENT: {statement}"
-            resp = model.invoke([("system", _JUDGE_SYSTEM), ("human", user)])
-            verdict = _text(resp).strip().upper()
-            if verdict.startswith("UNSUPPORTED"):
-                flags.append({"section": section, "statement": statement, "unsupported": ["judged unsupported"]})
+    for (section, statement), reply in zip(items, replies):
+        def flag(why):
+            flags.append({"section": section, "statement": statement, "unsupported": [why]})
+        if isinstance(reply, Exception):
+            flag(f"check failed ({_err(reply)})")
+            continue
+        parsed = _parse_verdict(_text(reply))
+        if parsed is None:
+            flag("check reply unreadable")
+            continue
+        verdict, quote, why = parsed
+        if verdict == "UNSUPPORTED":
+            flag(why or "judged unsupported")
+        elif not _quote_in(quote, source):
+            flag("proof quote not found in transcript")
+        elif evidence is not None:
+            evidence.append({"section": section, "statement": statement, "quote": quote})
     return flags

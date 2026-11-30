@@ -123,10 +123,16 @@ if flags:
              "Fix or delete them below, then re-check. Signing is locked until then.")
 else:
     st.success("Every statement is supported by the transcript. Review it, then sign.")
+if res.get("evidence"):
+    st.caption("Each passed statement has a quote from the transcript as proof. The app "
+               "confirms every quote really appears in the transcript before accepting it.")
 
 flagged = {}
 for f in flags:
     flagged.setdefault(f["section"], []).append(f)
+proofs = {}
+for e in res.get("evidence", []):
+    proofs.setdefault(e["section"], []).append(e)
 
 cols = st.columns(2)
 for i, s in enumerate(SECTIONS):
@@ -137,6 +143,10 @@ for i, s in enumerate(SECTIONS):
                         f":red[not supported: {', '.join(f['unsupported'])}]")
         st.text_area(SECTION_NAMES[s], value="\n".join(res["soap"].get(s, [])),
                      key=f"edit_{s}_{ss.version}", height=130, label_visibility="collapsed")
+        if proofs.get(s):
+            with st.expander(f"✓ Proof from transcript ({len(proofs[s])})"):
+                for e in proofs[s]:
+                    st.markdown(f"**{e['statement']}**  \n:green[“{e['quote']}”]")
 
 current = edited_note()
 has_edits = current != {s: list(res["soap"].get(s, [])) for s in SECTIONS}

@@ -31,7 +31,7 @@ no key, no cost, the same result every time.
 ```bash
 python run.py
 ```
-Runs the 6 built-in scenarios and checks them. It should end with `All scenario checks passed.`
+Runs the 7 built-in scenarios and checks them. It should end with `All scenario checks passed.`
 
 ```bash
 python run.py "Patient: I have a sore throat. Clinician: There is no fever."
@@ -83,8 +83,29 @@ In `.env`, set `CLINICAL_SCRIBE_EXTRACT_MODEL` and `CLINICAL_SCRIBE_JUDGE_MODEL`
 `_PROVIDER` line for each, and the key for every provider you use. A step with no setting of
 its own uses `CLINICAL_SCRIBE_MODEL`. The trace shows which model each step used.
 
-The check makes one call per statement, so the strong model is called about 10 times per note.
-That is where most of the cost goes.
+### How the check works
+
+The checking model reads **every statement on its own**: one separate call per statement, so
+each claim gets the judge's full attention. The calls run **in parallel** (5 at a time; change
+with `CLINICAL_SCRIBE_JUDGE_CONCURRENCY`), so a 17-statement note takes about 5 seconds instead
+of about 20.
+
+For each statement that passes, the judge must give a **proof quote** from the transcript, and
+the app confirms the quote really appears there. A statement is flagged (and signing stays
+locked) when:
+
+| What happened | Flag shown |
+|---|---|
+| The judge says it is not supported | The judge's reason |
+| The judge says supported, but its quote is not in the transcript | `proof quote not found in transcript` |
+| The judge's reply could not be read | `check reply unreadable` |
+| That one call failed (timeout, rate limit) | `check failed (...)` |
+
+If **every** call fails (bad key, provider down), the run falls back to the offline check and
+shows a `FALLBACK` warning instead. On the web screen, open **✓ Proof from transcript** under
+each section to see the quotes. Quotes are also saved in the audit log.
+
+The strong model is called once per statement, so that is where most of the cost goes.
 
 Note: scenario 4 (negation) tests the offline check. With a real model, the LLM judge does
 the checking instead.
@@ -99,6 +120,7 @@ the checking instead.
 | 4 | Note that flips "no fever / no injury" into "had fever / injury" | Caught, blocked |
 | 5 | Model configured but broken | Fallback reported, run marked `degraded` |
 | 6 | Only the checking model is set (and broken) | Writing step ignores it; only the check falls back |
+| 7 | Fake judge: real quote, made-up quote, garbled reply, failed call, unsupported | Only the real quote passes; each other case flags just its own statement |
 
 ## 6. Tracing
 

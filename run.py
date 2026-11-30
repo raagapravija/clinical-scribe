@@ -94,6 +94,73 @@ class env:
                 os.environ[k] = v
 
 
+class _Reply:
+    def __init__(self, content):
+        self.content = content
+
+
+class FakeJudge:
+    """Stands in for the real judge model so the quote and failure rules test offline.
+
+    `script` maps a statement to the reply the judge gives for it: a JSON string, any other
+    string (garbled), or an Exception (that call failed). It records how it was called.
+    """
+    def __init__(self, script):
+        self.script, self.calls, self.config = script, [], None
+
+    def batch(self, requests, config=None, return_exceptions=False):
+        self.config = config
+        out = []
+        for req in requests:
+            statement = req[-1][1].split("STATEMENT: ", 1)[1]
+            self.calls.append(statement)
+            reply = self.script[statement]
+            out.append(reply if isinstance(reply, Exception) else _Reply(reply))
+        return out
+
+
+def judge_rules_check():
+    """Scenario 7: each fail-safe rule of the model judge, with no API key needed."""
+    from llm import _faithfulness_with_model
+    good = "I have had pain in my right knee for about two weeks."
+    fake_quote = "Your temperature is 98.6 degrees and your blood pressure is 124 over 78."
+    garbled = "This looks consistent with early osteoarthritis of the right knee."
+    failed = "Let us order a knee x-ray and follow up in three weeks."
+    made_up = "Acute otitis media of the right ear."
+    judge = FakeJudge({
+        good: '{"verdict": "SUPPORTED", "quote": "I have had pain in my right knee for about two weeks", "reason": ""}',
+        fake_quote: '{"verdict": "SUPPORTED", "quote": "Your temperature is 101 degrees", "reason": ""}',
+        garbled: "Looks fine to me!",
+        failed: TimeoutError("simulated timeout"),
+        made_up: '{"verdict": "UNSUPPORTED", "quote": "", "reason": "ear diagnosis never discussed"}',
+    })
+    note = {"S": [good], "O": [fake_quote], "A": [garbled, made_up], "P": [failed]}
+    evidence = []
+    flags = _faithfulness_with_model(judge, CLEAN_TRANSCRIPT, note, evidence)
+    why = {f["statement"]: f["unsupported"][0] for f in flags}
+
+    print("\n=== 7. Judge fail-safe rules (fake judge, offline) ===")
+    for e in evidence:
+        print(f"  PASS  {e['statement']}  <- proof: \"{e['quote']}\"")
+    for stmt, reason in why.items():
+        print(f"  FLAG  {stmt}  <- {reason}")
+
+    assert len(judge.calls) == 5, "every statement must get its own separate check"
+    assert judge.config and judge.config.get("max_concurrency", 0) >= 1, "checks must run with a concurrency cap"
+    assert [e["statement"] for e in evidence] == [good], "only the statement with a real quote passes"
+    assert why[fake_quote] == "proof quote not found in transcript", "a made-up proof quote must be caught"
+    assert why[garbled] == "check reply unreadable", "an unreadable reply must fail safe"
+    assert why[failed].startswith("check failed"), "a failed call must flag only that statement"
+    assert why[made_up] == "ear diagnosis never discussed", "the judge's reason must be shown"
+
+    everything_fails = FakeJudge({good: ConnectionError("down")})
+    try:
+        _faithfulness_with_model(everything_fails, CLEAN_TRANSCRIPT, {"S": [good]})
+        raise AssertionError("if every call fails, the check must raise so the run falls back offline")
+    except ConnectionError:
+        pass
+
+
 def show_note(state, title):
     print(f"\n=== {title} ===")
     for s in SECTIONS:
@@ -142,6 +209,9 @@ def scenarios():
     with env(CLINICAL_SCRIBE_JUDGE_MODEL="test-strong-judge", CLINICAL_SCRIBE_JUDGE_PROVIDER="not-a-real-provider"):
         split = run_scribe(CLEAN_TRANSCRIPT)
     show_note(split, "6. Separate models per step -> only the judge setting is used for the check")
+
+    # 7. The model judge's fail-safe rules, tested with a fake judge (no API key needed).
+    judge_rules_check()
 
     # --- assertions (this is the test) ------------------------------------------------
     assert all(clean["soap"][s] for s in ("S", "O", "A", "P")), "clean note missing a SOAP section"
